@@ -72,6 +72,45 @@ type BillInterface interface {
 	SumBillByDay(accountID uint, f BillFilter) ([]DailyBillSummary, error)
 }
 
+type GoodsPriceFilter struct {
+	BuyPriceMin    *float64
+	BuyPriceMax    *float64
+	SellPriceMin   *float64
+	SellPriceMax   *float64
+	SpreadMin      *float64
+	SpreadMax      *float64
+	SpreadRateMin  *float64
+	SpreadRateMax  *float64
+	SellNumMin     *int
+	BuyNumMin      *int
+	LeaseAnnualMin *float64
+	LeaseAnnualMax *float64
+	LeaseNumMin    *int
+	Types          []string
+	Rarities       []string
+	Exteriors      []string
+	IsStarred      *bool
+	SortBy         string
+	SortDir        string
+	Page           int
+	PageSize       int
+}
+
+type GoodsPriceQueryResult struct {
+	Items []model.GoodsPrice
+	Total int64
+}
+
+type GoodsPriceInterface interface {
+	UpsertGoodsPrice(*model.GoodsPrice) error
+	BulkUpsertGoodsPrices(items []model.GoodsPrice) error
+	QueryGoodsPrices(f GoodsPriceFilter) (*GoodsPriceQueryResult, error)
+	FindStarredGoodsPrices() ([]model.GoodsPrice, error)
+	SetStarred(goodID int, variantKey string, starred bool) error
+	InsertHistory(h *model.GoodsPriceHistory) error
+	QueryHistory(goodID int, variantKey string) ([]model.GoodsPriceHistory, error)
+}
+
 type ORMInterface interface {
 	AccountInterface
 	TradeInterface
@@ -79,4 +118,6 @@ type ORMInterface interface {
 	PnlInterface
 	RentalInterface
 	BillInterface
+	GoodsPriceInterface
+	LeaseInterface
 }

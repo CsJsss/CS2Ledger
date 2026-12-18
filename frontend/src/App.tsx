@@ -8,6 +8,8 @@ import PnLPage from './pages/PnLPage';
 import BillPage from './pages/BillPage';
 import AccountsPage from './pages/AccountsPage';
 import SettingsPage from './pages/SettingsPage';
+import RankingPage from './pages/RankingPage';
+import RentalPage from './pages/RentalPage';
 
 export default function App() {
   return (
@@ -22,6 +24,8 @@ export default function App() {
         <Route path="pnl" element={<PnLPage />} />
         <Route path="bill" element={<BillPage />} />
         <Route path="accounts" element={<AccountsPage />} />
+        <Route path="ranking" element={<RankingPage />} />
+        <Route path="rental" element={<RentalPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
     </Routes>

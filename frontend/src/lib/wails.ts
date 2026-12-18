@@ -21,8 +21,24 @@ import {
   GetMarketPrices,
   GetSettings,
   UpdateSettings,
+  GetAnalyticsConfig,
+  SaveAnalyticsConfig,
+  QueryArbitrage,
+  GetPriceHistory,
+  RefreshPrices,
+  ToggleStar,
+  GetLeaseIncome,
+  ListLeasePolicies,
+  PreviewLeasePlan,
+  SaveLeasePolicy,
+  SaveLeaseSettings,
+  ListLeaseActions,
+  RunLeaseOnce,
+  SimulateLeaseOnce,
+  ListLeaseAssets,
+  SetLeasePaused,
 } from '../../wailsjs/go/main/App';
-import type { model, trade, pnl, sync, inventory, main } from '../../wailsjs/go/models';
+import type { model, trade, pnl, sync, inventory, main, analytics, orm, leaseauto } from '../../wailsjs/go/models';
 
 export {
   GetAccounts,
@@ -47,6 +63,22 @@ export {
   GetMarketPrices,
   GetSettings,
   UpdateSettings,
+  GetAnalyticsConfig,
+  SaveAnalyticsConfig,
+  QueryArbitrage,
+  GetPriceHistory,
+  RefreshPrices,
+  ToggleStar,
+  GetLeaseIncome,
+  ListLeasePolicies,
+  PreviewLeasePlan,
+  SaveLeasePolicy,
+  SaveLeaseSettings,
+  ListLeaseActions,
+  RunLeaseOnce,
+  SimulateLeaseOnce,
+  ListLeaseAssets,
+  SetLeasePaused,
 };
 
-export type { model, trade, pnl, sync, inventory, main };
+export type { model, trade, pnl, sync, inventory, main, analytics, orm, leaseauto };

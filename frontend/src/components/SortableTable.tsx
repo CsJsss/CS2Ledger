@@ -45,6 +45,7 @@ interface SortableTableProps<T> {
   onRowClick?: (row: T) => void;
   meta?: Record<string, unknown>;
   pagination?: PaginationProps;
+  localPagination?: boolean;
   manualSorting?: boolean;
   onSortingChange?: (sortBy: string, sortDir: string) => void;
 }
@@ -59,6 +60,7 @@ export default function SortableTable<T>({
   onRowClick,
   meta,
   pagination,
+  localPagination = false,
   manualSorting,
   onSortingChange,
 }: SortableTableProps<T>) {
@@ -67,6 +69,12 @@ export default function SortableTable<T>({
   const table = useReactTable({
     data,
     columns,
+    ...(localPagination
+      ? {
+          initialState: { pagination: { pageSize: 20, pageIndex: 0 } },
+          getPaginationRowModel: getPaginationRowModel(),
+        }
+      : {}),
     state: {
       sorting,
       globalFilter: globalFilter ?? '',
@@ -157,6 +165,18 @@ export default function SortableTable<T>({
           </TableBody>
         </Table>
       </TableContainer>
+      {localPagination && (
+        <TablePagination
+          component="div"
+          labelRowsPerPage="每页条数"
+          rowsPerPageOptions={[20, 50, 100]}
+          count={table.getFilteredRowModel().rows.length}
+          page={table.getState().pagination.pageIndex}
+          rowsPerPage={table.getState().pagination.pageSize}
+          onPageChange={(_, page) => table.setPageIndex(page)}
+          onRowsPerPageChange={(e) => table.setPageSize(Number(e.target.value))}
+        />
+      )}
       {pagination && (
         <TablePagination
           component="div"

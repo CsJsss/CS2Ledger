@@ -38,6 +38,7 @@ func init() {
 	rootCmd.AddCommand(buyhistoryCmd)
 	rootCmd.AddCommand(sellhistoryCmd)
 	rootCmd.AddCommand(billhistoryCmd)
+	rootCmd.AddCommand(leaseCmd)
 }
 
 func Execute() {

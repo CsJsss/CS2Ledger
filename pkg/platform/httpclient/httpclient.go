@@ -27,12 +27,13 @@ type RetryConfig struct {
 }
 
 type Client struct {
-	http        *http.Client
-	baseURL     string
-	name        string
-	retryCfg    RetryConfig
-	rateLimiter *tokenBucket
-	warnKV      func(msg string, keyvals ...any)
+	http            *http.Client
+	baseURL         string
+	name            string
+	retryCfg        RetryConfig
+	rateLimiter     *tokenBucket
+	cooldownAccount *[32]byte
+	warnKV          func(msg string, keyvals ...any)
 }
 
 type Option func(*Client)
@@ -119,6 +120,9 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, query map[s
 		status = s
 		respBody = b
 		netErr = err
+		if s == http.StatusTooManyRequests && c.cooldownAccount != nil {
+			return backoff.Permanent(err)
+		}
 		if err != nil {
 			return err
 		}
@@ -143,7 +147,25 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, query map[s
 	return status, respBody, netErr
 }
 
+// DoRequestNoRetry sends a potentially non-idempotent write exactly once.
+// It still uses the shared rate limiter and account cooldown.
+func (c *Client) DoRequestNoRetry(ctx context.Context, method, path string, query map[string]string, body []byte, headers http.Header) (int, []byte, error) {
+	if c.rateLimiter != nil {
+		if err := c.rateLimiter.acquire(ctx); err != nil {
+			return 0, nil, fmt.Errorf("rate limit: %w", err)
+		}
+	}
+	return c.doRequestOnce(ctx, method, path, query, body, headers)
+}
+
 func (c *Client) doRequestOnce(ctx context.Context, method, path string, query map[string]string, body []byte, headers http.Header) (int, []byte, error) {
+	var key cooldownKey
+	if c.cooldownAccount != nil {
+		key = cooldownKey{*c.cooldownAccount, c.baseURL, method, path}
+		if err := key.check(time.Now(), 0); err != nil {
+			return http.StatusTooManyRequests, nil, err
+		}
+	}
 	url := c.baseURL + path
 	if len(query) > 0 {
 		parts := make([]string, 0, len(query))
@@ -175,6 +197,10 @@ func (c *Client) doRequestOnce(ctx context.Context, method, path string, query m
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode == http.StatusTooManyRequests && c.cooldownAccount != nil {
+		now := time.Now()
+		return resp.StatusCode, nil, key.check(now, retryAfter(resp.Header.Get("Retry-After"), now))
+	}
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return resp.StatusCode, nil, err

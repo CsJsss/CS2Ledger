@@ -14,6 +14,10 @@ export function GetAccounts() {
   return window['go']['main']['App']['GetAccounts']();
 }
 
+export function GetAnalyticsConfig() {
+  return window['go']['main']['App']['GetAnalyticsConfig']();
+}
+
 export function GetBillChartData(arg1, arg2, arg3) {
   return window['go']['main']['App']['GetBillChartData'](arg1, arg2, arg3);
 }
@@ -50,6 +54,10 @@ export function GetItemDetail(arg1, arg2) {
   return window['go']['main']['App']['GetItemDetail'](arg1, arg2);
 }
 
+export function GetLeaseIncome(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetLeaseIncome'](arg1, arg2, arg3);
+}
+
 export function GetMarketPrices() {
   return window['go']['main']['App']['GetMarketPrices']();
 }
@@ -60,6 +68,10 @@ export function GetMonthlyBreakdown(arg1, arg2) {
 
 export function GetPnlSummary(arg1) {
   return window['go']['main']['App']['GetPnlSummary'](arg1);
+}
+
+export function GetPriceHistory(arg1, arg2) {
+  return window['go']['main']['App']['GetPriceHistory'](arg1, arg2);
 }
 
 export function GetRentalHistory(arg1, arg2) {
@@ -74,8 +86,60 @@ export function GetUnmatchedSells(arg1) {
   return window['go']['main']['App']['GetUnmatchedSells'](arg1);
 }
 
+export function ListLeaseActions(arg1, arg2) {
+  return window['go']['main']['App']['ListLeaseActions'](arg1, arg2);
+}
+
+export function ListLeaseAssets(arg1) {
+  return window['go']['main']['App']['ListLeaseAssets'](arg1);
+}
+
+export function ListLeasePolicies(arg1) {
+  return window['go']['main']['App']['ListLeasePolicies'](arg1);
+}
+
+export function PreviewLeasePlan(arg1) {
+  return window['go']['main']['App']['PreviewLeasePlan'](arg1);
+}
+
+export function QueryArbitrage(arg1) {
+  return window['go']['main']['App']['QueryArbitrage'](arg1);
+}
+
+export function RefreshPrices() {
+  return window['go']['main']['App']['RefreshPrices']();
+}
+
+export function RunLeaseOnce(arg1) {
+  return window['go']['main']['App']['RunLeaseOnce'](arg1);
+}
+
+export function SaveAnalyticsConfig(arg1) {
+  return window['go']['main']['App']['SaveAnalyticsConfig'](arg1);
+}
+
+export function SaveLeasePolicy(arg1) {
+  return window['go']['main']['App']['SaveLeasePolicy'](arg1);
+}
+
+export function SaveLeaseSettings(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SaveLeaseSettings'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SetLeasePaused(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SetLeasePaused'](arg1, arg2, arg3, arg4);
+}
+
+export function SimulateLeaseOnce(arg1) {
+  return window['go']['main']['App']['SimulateLeaseOnce'](arg1);
+}
+
 export function SyncAccount(arg1) {
   return window['go']['main']['App']['SyncAccount'](arg1);
+}
+
+export function ToggleStar(arg1, arg2) {
+  return window['go']['main']['App']['ToggleStar'](arg1, arg2);
 }
 
 export function UpdateAccount(arg1) {

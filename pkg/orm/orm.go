@@ -61,6 +61,11 @@ func NewTestORM() (ORMInterface, *GormDB, error) {
 		&model.RentalRecord{},
 		&model.PnlDaily{},
 		&model.BillRecord{},
+		&model.GoodsPrice{},
+		&model.GoodsPriceHistory{},
+		&model.LeasePolicy{},
+		&model.LeaseTarget{},
+		&model.LeaseAction{},
 	); err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, fmt.Errorf("orm: automigrate: %w", err)
@@ -73,6 +78,22 @@ func NewTestORM() (ORMInterface, *GormDB, error) {
 	).Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, fmt.Errorf("orm: create index: %w", err)
+	}
+
+	// Lease indexes mirror migrations/006_lease_auto.sql (partial unique
+	// indexes are not supported by AutoMigrate).
+	leaseIndexes := []string{
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_lease_actions_asset ON lease_actions(account_id,asset_id) WHERE asset_id <> '' AND status IN ('pending','sending','accepted','unknown')",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_lease_policies_scope ON lease_policies(account_id, scope_type, scope_id)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_lease_targets_key ON lease_targets(account_id, kind, external_id)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_lease_actions_action ON lease_actions(action_id)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_lease_actions_pending ON lease_actions(account_id, resource_key) WHERE status IN ('pending','sending','accepted','unknown')",
+	}
+	for _, stmt := range leaseIndexes {
+		if err := gormDB.Exec(stmt).Error; err != nil {
+			_ = sqlDB.Close()
+			return nil, nil, fmt.Errorf("orm: create lease index: %w", err)
+		}
 	}
 
 	return &ormImpl{db: gormDB}, gormDB, nil

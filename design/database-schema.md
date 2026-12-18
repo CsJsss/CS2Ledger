@@ -2,9 +2,7 @@
 
 ## 概述
 
-SQLite，WAL 模式。五张核心业务表：`accounts`、`trade_records`、`inventory`、`rental_records`、`pnl_daily`。加一张 `schema_version` 用于迁移跟踪。
-
-数据库文件：`<用户数据目录>/cs2-ledger/data.db`
+使用 SQLite，默认连接 `file:data.db`，路径由本地数据库配置决定。账本、行情和租赁托管分别存表，共用 `schema_version`。WAL 模式下备份运行中的库应使用 SQLite 备份接口，单独复制主文件可能遗漏已提交的数据。
 
 ## 表设计
 
@@ -14,7 +12,7 @@ SQLite，WAL 模式。五张核心业务表：`accounts`、`trade_records`、`in
 
 - **name**（唯一）：账户别名
 - **platform**：平台标识（buff / youpin / c5 / igxe）
-- **cookie**：加密存储的凭证（BUFF 用 Cookie，悠悠有品用 Bearer Token，C5 用 API Key，IGXE 用 PartnerId+私钥）。该字段永不暴露给前端（`json:"-"`）
+- **cookie**：平台凭证，账号模型通过 `json:"-"` 将其排除在前端返回值之外。
 - **available_balance / purchase_balance**：平台余额，以分为单位
 - **status**：账户状态（active / expired / error），同步失败时标记为 expired
 - **last_sync_at**：最后同步时间（unix 毫秒），作为增量拉取的 since 参数
@@ -46,7 +44,6 @@ name 上有唯一索引。
 - **status**：物品状态枚举
   - `in_inventory`：仓库中
   - `listed`：已在平台挂售（含 listed_price 和 listed_at）
-  - `rented`：出租中
 - **listed_price / listed_at**：挂售价格和时间
 
 库存生命周期：
@@ -54,14 +51,13 @@ name 上有唯一索引。
 ```
 买入 → INSERT (status='in_inventory')
    ├── 上架 → UPDATE status='listed', listed_price, listed_at
-   ├── 出租 → UPDATE status='rented'（配合 rental_records）
    ├── 卖出 → DELETE（同时 trade_records 新增 sell → 触发 P&L 计算）
    └── 下架 → UPDATE status='in_inventory'
 ```
 
 ### `rental_records` — 出租记录
 
-记录物品的出租历史。关键字段：
+记录物品的出租历史。实时租赁状态由 `lease_targets` 跟踪，收益分析使用 `bill_records`。
 
 - **asset_id / item_name**：关联的物品
 - **income**：租金收入（分）
@@ -80,6 +76,21 @@ name 上有唯一索引。
 - **net_pl**：净利（分）
 
 写入使用 `INSERT ... ON CONFLICT` 累加模式：同一日多次匹配时，trade_count / gross_pl / fee / net_pl 累加而非覆盖。
+
+### 行情与账单
+
+- `market_prices` 保存库存估值使用的市场报价。`goods_prices`、`goods_price_history` 分别保存排行当前快照和历史行情，按商品及变体区分。`user_config` 保存排行配置。
+- `bill_records` 保存平台账单。租金、续租与带符号的服务费之和为净租金。`accounts.bill_last_sync_at` 标记上次同步，未同步和已同步但收入为零须分开显示。
+
+### 租赁托管
+
+| 表 | 内容 | 唯一约束 |
+| --- | --- | --- |
+| `lease_policies` | 范围、版本、模式、权限、价格、押金、租期和调度 | 账号、范围类型、范围 ID |
+| `lease_targets` | 资产、挂单或订单的观测状态，含自动上架标记、确认价格、暂停原因和下次检查时间 | 账号、对象类型、外部 ID |
+| `lease_actions` | 每轮动作、饰品名称、资产 ID、平台回执商品 ID、原值、目标、状态和原因 | 动作 ID，全局唯一。未决动作另按账号和资源、账号和非空资产 ID 分别去重 |
+
+两个部分唯一索引均覆盖 `pending`、`sending`、`accepted`、`unknown`。三张表的创建、更新、软删除时间为 `DATETIME`，调度与业务时间使用 Unix 毫秒。预览快照保存在前端内存中，操作历史保存在数据库中。托管记录不参与账单收入汇总。
 
 ### `schema_version` — 迁移版本
 
@@ -134,8 +145,10 @@ accounts (1)
 
 ## 迁移策略
 
-`migrations/` 目录中按编号顺序存放 SQL 文件（如 `001_initial.sql`）。应用启动时读取 `schema_version` 表，按序在事务中执行未应用的迁移。
+应用启动时读取 `MAX(schema_version.version)`，按文件名顺序执行编号更大的 SQL。每个文件与对应版本记录在同一事务中提交。`applied_at` 使用 Unix 秒。
+
+行情排行的表和索引见 [005_goods_prices.sql](../migrations/005_goods_prices.sql)，租赁托管的表和索引见 [006_lease_auto.sql](../migrations/006_lease_auto.sql)。
 
 ## 价格精度
 
-所有价格以**分（cent）**为单位存储（REAL 类型）。前端展示时除以 100 转为元。
+账单与租赁金额以整数分存储，前端转为元展示。行情表的 `REAL` 报价与托管定价字段分开处理。

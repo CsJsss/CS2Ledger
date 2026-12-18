@@ -15,8 +15,10 @@ import (
 	"github.com/CsJsss/CS2Ledger/pkg/platform/factory"
 	"github.com/CsJsss/CS2Ledger/pkg/service"
 	"github.com/CsJsss/CS2Ledger/pkg/service/account"
+	"github.com/CsJsss/CS2Ledger/pkg/service/analytics"
 	"github.com/CsJsss/CS2Ledger/pkg/service/bill"
 	"github.com/CsJsss/CS2Ledger/pkg/service/inventory"
+	"github.com/CsJsss/CS2Ledger/pkg/service/leaseauto"
 	"github.com/CsJsss/CS2Ledger/pkg/service/market"
 	"github.com/CsJsss/CS2Ledger/pkg/service/pnl"
 	"github.com/CsJsss/CS2Ledger/pkg/service/rental"
@@ -51,7 +53,9 @@ func main() {
 		pnl.Module,
 		inventory.Module,
 		market.Module,
+		analytics.Module,
 		sync.Module,
+		leaseauto.Module,
 		service.Module,
 
 		logfx.WithComponent("app"),

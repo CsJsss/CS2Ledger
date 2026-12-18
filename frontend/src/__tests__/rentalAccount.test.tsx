@@ -1,0 +1,117 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
+import { leaseauto } from '../../wailsjs/go/models';
+import { useLeaseRun } from '../hooks/useLease';
+import * as wails from '../lib/wails';
+import RentalPage from '../pages/RentalPage';
+
+const ui = vi.hoisted(() => ({ selectedAccountId: null as number | null }));
+vi.mock('../store/uiStore', () => ({
+  useUIStore: (select: (state: typeof ui) => unknown) => select(ui),
+}));
+
+function renderRental(
+  accountId: number | null,
+  mode?: string,
+  preview?: unknown,
+  client = new QueryClient(),
+) {
+  ui.selectedAccountId = accountId;
+  if (preview) client.setQueryData(['leasePreview', accountId], preview);
+  if (accountId) {
+    client.setQueryData(
+      ['leasePolicies', accountId],
+      mode ? [{ scopeType: 'account', scopeId: '', enabled: true, mode }] : [],
+    );
+  }
+  client.setQueryData(['accounts'], [{ ID: 7, platform: 'youpin', name: '测试账号' }]);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <RentalPage />
+    </QueryClientProvider>,
+  );
+}
+
+it('keeps a managed run and its snapshot across navigation for that account only', async () => {
+  vi.useFakeTimers();
+  // Node defaults to no garbage collection. Match the browser's five-minute timeout.
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: 5 * 60_000 } } });
+  const run = vi.spyOn(wails, 'RunLeaseOnce').mockResolvedValue(
+    leaseauto.LeasePreview.createFrom({ AccountID: 7, CollectedAt: Date.now() }),
+  );
+  let start!: ReturnType<typeof useLeaseRun>['mutateAsync'];
+  function RunControl() {
+    start = useLeaseRun(7).mutateAsync;
+    return null;
+  }
+  try {
+    renderRental(7, 'managed', undefined, client);
+    renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <RunControl />
+      </QueryClientProvider>,
+    );
+    const result = start('managed');
+    const pending = renderRental(7, 'managed', undefined, client);
+    await result;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const returned = renderRental(7, 'managed', undefined, client);
+    expect(returned).toContain('快照采集时间');
+    expect(renderRental(8, 'managed', undefined, client)).not.toContain('快照采集时间');
+    expect(pending).toContain('执行中…');
+    expect(pending).not.toContain('点击右上角');
+    expect(run).toHaveBeenCalledTimes(1);
+  } finally {
+    client.clear();
+    run.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('explains which account selector enables the two single-account tabs', () => {
+  const page = renderRental(null);
+  expect(page).toContain('点击右上角');
+  expect(page).toContain('「所有账号」');
+  expect(page).toContain('「收益账号」只用于筛选收益数据');
+  expect(page.match(/aria-describedby="lease-account-hint"/g)).toHaveLength(2);
+});
+
+it('removes the account hint when a single account is selected', () => {
+  const page = renderRental(7);
+  expect(page).not.toContain('lease-account-hint');
+  expect(page).toContain('配置策略并预览');
+});
+
+it.each([
+  ['preview', '立即预览'],
+  ['simulation', '立即模拟'],
+  ['managed', '立即执行托管'],
+])('renders one primary action for %s', (mode, label) => {
+  const page = renderRental(7, mode);
+  expect(page.match(/>(立即预览|立即模拟|立即执行托管)</g)).toEqual([`>${label}<`]);
+  expect(page).toContain(`点击右上角「${label}」`);
+});
+
+it('shows the per-asset deposit and multiplier range', () => {
+  const page = renderRental(7, 'simulation', {
+    Policies: [{ scopeType: 'account', scopeId: '', depositOverrides: [{ assetId: '123' }] }],
+    Entries: [
+      {
+        Kind: 'asset',
+        ExternalID: '123',
+        AssetID: '123',
+        ItemName: '爪子刀',
+        Action: 'none',
+        DepositFen: 131250,
+        DepositRange: { MinFen: 112500, MaxFen: 150000, StepFen: 1 },
+        Reason: '报价无效',
+        PricingReason: '行情不可用',
+      },
+    ],
+  });
+  expect(page).toContain('¥1,312.50');
+  expect(page).toContain('（单件）');
+  expect(page).toContain('¥1,125.00 – ¥1,500.00');
+  expect(page).toContain('报价无效；行情不可用');
+});

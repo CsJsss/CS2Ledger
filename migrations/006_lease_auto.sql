@@ -1,0 +1,95 @@
+CREATE TABLE lease_policies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    scope_type TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'preview',
+    enabled INTEGER NOT NULL DEFAULT 0,
+    auth_list_normal INTEGER NOT NULL DEFAULT 0,
+    auth_reprice_normal INTEGER NOT NULL DEFAULT 0,
+    auth_reprice_sublet INTEGER NOT NULL DEFAULT 0,
+    auth_enable_sublet INTEGER NOT NULL DEFAULT 0,
+    min_daily_rent_fen INTEGER NOT NULL DEFAULT 0,
+    max_daily_rent_fen INTEGER NOT NULL DEFAULT 0,
+    coefficient_bp INTEGER NOT NULL DEFAULT 10000,
+    pricing_mode TEXT NOT NULL DEFAULT '',
+    long_enabled INTEGER NOT NULL,
+    deposit_position_bp INTEGER,
+    max_days INTEGER NOT NULL DEFAULT 0,
+    compensation_type INTEGER,
+    cycle_minutes INTEGER NOT NULL DEFAULT 30,
+    timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+    next_run_at INTEGER NOT NULL DEFAULT 0,
+    enable_sublet_pricing_verified INTEGER NOT NULL DEFAULT 0,
+    min_rent_bp INTEGER NOT NULL DEFAULT 0,
+    include_names TEXT NOT NULL DEFAULT '',
+    exclude_names TEXT NOT NULL DEFAULT '',
+    round_cap INTEGER NOT NULL DEFAULT 30,
+    created_at DATETIME,
+    updated_at DATETIME,
+    deleted_at DATETIME,
+    deposit_min_bp INTEGER NOT NULL DEFAULT 12000,
+    deposit_max_bp INTEGER NOT NULL DEFAULT 16000,
+    deposit_overrides TEXT,
+    long_lease_days INTEGER NOT NULL DEFAULT 60
+);
+CREATE UNIQUE INDEX idx_lease_policies_scope ON lease_policies(account_id, scope_type, scope_id);
+
+CREATE TABLE lease_targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    asset_id TEXT NOT NULL DEFAULT '',
+    order_id TEXT NOT NULL DEFAULT '',
+    commodity_id TEXT NOT NULL DEFAULT '',
+    template_id TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    channel TEXT NOT NULL DEFAULT '',
+    eligible INTEGER,
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    observed_at INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT NOT NULL DEFAULT '',
+    last_confirmed_price INTEGER NOT NULL DEFAULT 0,
+    first_confirmed_price INTEGER NOT NULL DEFAULT 0,
+    first_confirmed_at INTEGER NOT NULL DEFAULT 0,
+    last_confirmed_long_price INTEGER,
+    first_confirmed_long_price INTEGER,
+    first_confirmed_long_at INTEGER NOT NULL DEFAULT 0,
+    last_price_change_at INTEGER NOT NULL DEFAULT 0,
+    paused_reason TEXT NOT NULL DEFAULT '',
+    next_check_at INTEGER NOT NULL DEFAULT 0,
+    auto_listed INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME,
+    updated_at DATETIME,
+    deleted_at DATETIME
+);
+CREATE UNIQUE INDEX idx_lease_targets_key ON lease_targets(account_id, kind, external_id);
+
+CREATE TABLE lease_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    account_id INTEGER NOT NULL,
+    resource_key TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    policy_revision INTEGER NOT NULL DEFAULT 0,
+    before_json TEXT NOT NULL DEFAULT '',
+    desired_json TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    confirmed_at INTEGER NOT NULL DEFAULT 0,
+    asset_id TEXT NOT NULL DEFAULT '',
+    receipt_commodity_id TEXT NOT NULL DEFAULT '',
+    created_at DATETIME,
+    updated_at DATETIME,
+    deleted_at DATETIME,
+    item_name TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX idx_lease_actions_action ON lease_actions(action_id);
+CREATE UNIQUE INDEX idx_lease_actions_pending ON lease_actions(account_id, resource_key)
+    WHERE status IN ('pending','sending','accepted','unknown');
+CREATE UNIQUE INDEX idx_lease_actions_asset ON lease_actions(account_id, asset_id)
+    WHERE asset_id <> '' AND status IN ('pending','sending','accepted','unknown');
