@@ -7,15 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
-- Cross-platform price rankings with filters, favorites and price history.
-- YouPin rental previews, simulation, scheduled management, per-item pauses and action history. Previews and run progress stay available when switching pages.
-- Rental income summaries, daily trends and bill details by account and date range.
+- Compare prices across marketplaces, filter by spread, save favorites, and view price history.
+- Preview or simulate YouPin rentals before enabling live automation. Manage listings, adjust rents, and enable eligible 0CD sublets manually or on a schedule.
+- Pause individual items, review action history, and keep the latest preview and run progress when switching pages.
+- Track rental income, renewals, service fees, and net earnings by account and date range.
+
+### Security
+
+- Block automatic redirects on platform API requests to prevent credential forwarding and repeated writes.
+- Keep raw platform responses out of rental and price errors, billing logs, and order diagnostics.
 
 ### Known issues
 
-- Repricing a sublet listing can disable its 0CD setting. Check the listing in YouPin after repricing, even if the order still shows subletting as enabled.
+- Repricing a sublet listing can disable its 0CD setting. Check the listing in YouPin after repricing, even if subletting still appears enabled on the order.
 
 ## [0.1.4] - 2026-05-25
 
