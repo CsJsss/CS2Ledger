@@ -167,7 +167,7 @@ func (c *Client) searchGoods(ctx context.Context, search, itemName, exterior, ma
 		return 0, "", fmt.Errorf("csqaq: get_good_id request: %w", err)
 	}
 	if status != http.StatusOK {
-		return 0, "", fmt.Errorf("csqaq: get_good_id http %d: %s", status, string(respBody))
+		return 0, "", fmt.Errorf("csqaq: get_good_id http %d", status)
 	}
 
 	var ar getGoodIDResponse
@@ -269,12 +269,12 @@ func (c *Client) GetPrices(ctx context.Context, marketHashNames []string) ([]pla
 			return nil, fmt.Errorf("csqaq: request: %w", err)
 		}
 		if status != http.StatusOK {
-			return nil, fmt.Errorf("csqaq: http %d: %s", status, string(respBody))
+			return nil, fmt.Errorf("csqaq: http %d", status)
 		}
 
 		var ar apiResponse
 		if err := json.Unmarshal(respBody, &ar); err != nil {
-			return nil, fmt.Errorf("csqaq: unmarshal body=%q: %w", string(respBody), err)
+			return nil, fmt.Errorf("csqaq: unmarshal price response: %w", err)
 		}
 		if ar.Code != 200 {
 			return nil, fmt.Errorf("csqaq: api error code=%d msg=%q", ar.Code, ar.Msg)

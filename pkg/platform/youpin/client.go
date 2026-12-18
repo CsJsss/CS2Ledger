@@ -97,7 +97,7 @@ func (c *Client) fetchUK(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("fetch UK: %w", err)
 	}
 	if status != 200 {
-		return "", fmt.Errorf("fetch UK: HTTP %d: %s", status, string(respBody))
+		return "", fmt.Errorf("fetch UK: HTTP %d", status)
 	}
 
 	plain, err := crypt.uuDecrypt(string(respBody))
@@ -449,7 +449,7 @@ func (c *Client) fetchBillPage(ctx context.Context, page int, since int64, pageS
 
 	data, err := parseYoupin[youpinBillPageData](respBody)
 	if err != nil {
-		c.Log.Warn("youpin bill page failed", "page", page, "err", err, "body", string(respBody))
+		c.Log.Warn("youpin bill page failed", "page", page, "err", err)
 		return nil, false, err
 	}
 
@@ -497,7 +497,7 @@ func (c *Client) call(ctx context.Context, method, path string, query map[string
 		return err
 	}
 	if statusCode >= 400 {
-		return fmt.Errorf("youpin API returned HTTP %d: %s", statusCode, string(body))
+		return fmt.Errorf("youpin API returned HTTP %d", statusCode)
 	}
 	if err := c.checkAPIError(path, body); err != nil {
 		return err

@@ -121,8 +121,6 @@ func (c *Client) fetchBillPage(ctx context.Context, page int, since int64, windo
 		return nil, false, err
 	}
 
-	c.Log.Debug("eco: fund flow raw response", "body", string(respBody))
-
 	pages, err := parseECO[fundFlowPagesModel](respBody)
 	if err != nil {
 		return nil, false, err
@@ -198,9 +196,6 @@ func (c *Client) fetchBuyPage(ctx context.Context, page int, since int64, tradeS
 		body[k] = v
 	}
 
-	reqBody, _ := json.Marshal(body)
-	c.Log.Debug("eco: buyer order list request", "body", string(reqBody))
-
 	respBody, err := c.doRequest(ctx, "/Api/open/order/BuyerOrderList", body)
 	if err != nil {
 		return nil, false, err
@@ -211,7 +206,7 @@ func (c *Client) fetchBuyPage(ctx context.Context, page int, since int64, tradeS
 		return nil, false, err
 	}
 
-	c.Log.Debug("eco: buyer order list response", "totalRecord", pages.TotalRecord, "pageSize", pages.PageSize, "pageLen", len(pages.PageResult), "raw", string(respBody))
+	c.Log.Debug("eco: buyer order list response", "totalRecord", pages.TotalRecord, "pageSize", pages.PageSize, "pageLen", len(pages.PageResult))
 
 	trades := make([]platform.TradeRecord, 0, len(pages.PageResult))
 	anyPastSince := false
@@ -248,9 +243,6 @@ func (c *Client) fetchSellPage(ctx context.Context, page int, since int64, trade
 		body[k] = v
 	}
 
-	reqBody, _ := json.Marshal(body)
-	c.Log.Debug("eco: seller order list request", "body", string(reqBody))
-
 	respBody, err := c.doRequest(ctx, "/Api/open/order/SellerOrderList", body)
 	if err != nil {
 		return nil, false, err
@@ -261,7 +253,7 @@ func (c *Client) fetchSellPage(ctx context.Context, page int, since int64, trade
 		return nil, false, err
 	}
 
-	c.Log.Debug("eco: seller order list response", "totalRecord", pages.TotalRecord, "pageLen", len(pages.PageResult), "raw", string(respBody))
+	c.Log.Debug("eco: seller order list response", "totalRecord", pages.TotalRecord, "pageLen", len(pages.PageResult))
 
 	trades := make([]platform.TradeRecord, 0, len(pages.PageResult))
 	anyPastSince := false
