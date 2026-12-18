@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,19 +34,15 @@ func New(cookie string, logger *logfx.Logger) *Client {
 }
 
 // primeSession sends a priming request to establish a session cookie.
-func (c *Client) primeSession() {
+func (c *Client) primeSession(ctx context.Context) {
 	c.initOnce.Do(func() {
-		req, _ := http.NewRequest("GET", c.BaseURL+"/api/message/notification", nil)
-		req.Header.Set("User-Agent", platform.RandomUA())
-		req.Header.Set("Cookie", c.cookie)
-		resp, err := http.DefaultClient.Do(req)
+		c.SetBaseURL(c.BaseURL)
+		status, _, err := c.DoRequestNoRetry(ctx, http.MethodGet, "/api/message/notification", nil, nil, c.headers())
 		if err != nil {
 			c.Log.Warn("buff: init notification call failed", "err", err)
 			return
 		}
-		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(resp.Body)
-		c.Log.Debug("buff: init notification", "status", resp.StatusCode, "body", string(body))
+		c.Log.Debug("buff: init notification", "status", status)
 	})
 }
 
@@ -66,7 +61,7 @@ func parseBuff[T any](body []byte) (T, error) {
 }
 
 func (c *Client) Verify(ctx context.Context) error {
-	c.primeSession()
+	c.primeSession(ctx)
 	c.Log.DebugContext(ctx, "verifying")
 	_, body, err := c.doRequest(ctx, "GET", "/account/api/user/info", nil, nil)
 	if err != nil {
@@ -87,7 +82,7 @@ func (c *Client) Verify(ctx context.Context) error {
 }
 
 func (c *Client) GetBuyHistory(ctx context.Context, opts ...platform.QueryOption) ([]platform.TradeRecord, error) {
-	c.primeSession()
+	c.primeSession(ctx)
 	cfg := platform.ApplyQueryOpts(opts)
 	c.Log.Info("fetching buy history", "since", cfg.Since)
 	trades, err := platform.FetchAllPages(ctx, c.Log, c.Name, model.DirectionBuy, 1*time.Second, cfg.Limit,
@@ -173,7 +168,7 @@ func (c *Client) fetchSellPage(ctx context.Context, page int, since int64, trade
 }
 
 func (c *Client) GetSellHistory(ctx context.Context, opts ...platform.QueryOption) ([]platform.TradeRecord, error) {
-	c.primeSession()
+	c.primeSession(ctx)
 	cfg := platform.ApplyQueryOpts(opts)
 	c.Log.Info("fetching sell history", "since", cfg.Since)
 	trades, err := platform.FetchAllPages(ctx, c.Log, c.Name, model.DirectionSell, 1*time.Second, cfg.Limit,
@@ -189,7 +184,7 @@ func (c *Client) GetSellHistory(ctx context.Context, opts ...platform.QueryOptio
 }
 
 func (c *Client) GetBalance(ctx context.Context) (*platform.Balance, error) {
-	c.primeSession()
+	c.primeSession(ctx)
 	c.Log.Info("fetching balance")
 	_, body, err := c.doRequest(ctx, "GET", "/api/asset/get_brief_asset", nil, nil)
 	if err != nil {

@@ -348,3 +348,17 @@ func TestInventoryItemNameWithWear(t *testing.T) {
 		t.Fatalf("ItemName = %q, want wear suffix", items[0].ItemName)
 	}
 }
+
+func TestLeaseHTTPErrorOmitsResponseBody(t *testing.T) {
+	f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "private account data", http.StatusForbidden)
+	})
+	c := f.client()
+	_, readErr := c.leaseDo(t.Context(), "/read", nil)
+	_, writeErr := c.leaseDoWrite(t.Context(), http.MethodPost, "/write", nil)
+	for _, err := range []error{readErr, writeErr} {
+		if err == nil || !strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "private") {
+			t.Fatalf("expected only HTTP status in error, got %v", err)
+		}
+	}
+}

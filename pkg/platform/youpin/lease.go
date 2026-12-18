@@ -1074,7 +1074,7 @@ func (c *Client) leaseDo(ctx context.Context, path string, body map[string]any) 
 		return nil, err
 	}
 	if status >= 400 {
-		return nil, fmt.Errorf("youpin lease API returned HTTP %d: %s", status, truncate(respBody, 200))
+		return nil, fmt.Errorf("youpin lease API returned HTTP %d", status)
 	}
 	if err := c.checkAPIError(path, respBody); err != nil {
 		return nil, fmt.Errorf("%w: %v", errCredential, err)
@@ -1094,20 +1094,12 @@ func (c *Client) leaseDoWrite(ctx context.Context, method, path string, body map
 		return nil, err
 	}
 	if status >= 400 {
-		return nil, fmt.Errorf("youpin lease API returned HTTP %d: %s", status, truncate(respBody, 200))
+		return nil, fmt.Errorf("youpin lease API returned HTTP %d", status)
 	}
 	if err := c.checkAPIError(path, respBody); err != nil {
 		return nil, fmt.Errorf("%w: %v", errCredential, err)
 	}
 	return respBody, nil
-}
-
-func truncate(b []byte, n int) string {
-	s := string(b)
-	if len(s) > n {
-		return s[:n] + "..."
-	}
-	return s
 }
 
 // cstZone is the platform's local timezone (Asia/Shanghai) for parsing

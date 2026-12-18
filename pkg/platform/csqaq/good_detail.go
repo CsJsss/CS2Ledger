@@ -119,7 +119,7 @@ func (c *Client) FetchGoodDetail(ctx context.Context, goodID int) (*GoodsDetailR
 		return nil, fmt.Errorf("csqaq: fetch good detail id=%d: %w", goodID, err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("csqaq: fetch good detail http %d: %s", status, string(respBody))
+		return nil, fmt.Errorf("csqaq: fetch good detail http %d", status)
 	}
 
 	var ar GoodsDetailResponse

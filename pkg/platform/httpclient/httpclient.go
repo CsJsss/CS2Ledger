@@ -86,7 +86,11 @@ func (c *Client) SetBaseURL(url string) {
 
 func New(opts ...Option) *Client {
 	c := &Client{
-		http: &http.Client{Timeout: DefaultTimeout},
+		http: &http.Client{
+			Timeout: DefaultTimeout,
+			// API requests can carry custom credentials and non-idempotent bodies.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		retryCfg: RetryConfig{
 			MaxRetries:      DefaultMaxRetries,
 			InitialInterval: DefaultRetryInterval,
@@ -120,7 +124,7 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, query map[s
 		status = s
 		respBody = b
 		netErr = err
-		if s == http.StatusTooManyRequests && c.cooldownAccount != nil {
+		if (s >= 300 && s < 400) || (s == http.StatusTooManyRequests && c.cooldownAccount != nil) {
 			return backoff.Permanent(err)
 		}
 		if err != nil {
@@ -197,6 +201,9 @@ func (c *Client) doRequestOnce(ctx context.Context, method, path string, query m
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return resp.StatusCode, nil, fmt.Errorf("%s: unexpected HTTP %d", c.name, resp.StatusCode)
+	}
 	if resp.StatusCode == http.StatusTooManyRequests && c.cooldownAccount != nil {
 		now := time.Now()
 		return resp.StatusCode, nil, key.check(now, retryAfter(resp.Header.Get("Retry-After"), now))
