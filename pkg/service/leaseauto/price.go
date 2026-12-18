@@ -127,7 +127,7 @@ func pctExceeds(delta, base, bp int64) bool {
 // filtered quote groups. median5 takes the median of the MinQuotes lowest
 // short rents × coefficient; lowest_minus_one takes the lowest external
 // short rent minus 1 fen (no coefficient). Both round to the platform step,
-// clamp into [Min,Max], and validate step alignment and long ≤ short.
+// clamp into [Min,Max], and cap long at short to keep the quote valid.
 // Any missing required category (below MinQuotes) skips the whole item.
 func ComputeSuggested(short, long []platform.Quote, cfg PricingConfig) (shortFen int64, longFen *int64, ok bool, reason string) {
 	if cfg.PricingMode == "" || cfg.PricingMode == LeasePricingMedian5 {
@@ -163,7 +163,7 @@ func ComputeSuggested(short, long []platform.Quote, cfg PricingConfig) (shortFen
 			return 0, nil, false, "长租" + lreason
 		}
 		if l > shortFen {
-			return 0, nil, false, fmt.Sprintf("长租 %d 高于短租 %d", l, shortFen)
+			l = shortFen
 		}
 		longFen = &l
 	}

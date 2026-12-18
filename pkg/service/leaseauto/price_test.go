@@ -131,14 +131,14 @@ func TestComputeSuggested_ClampStepLongRule(t *testing.T) {
 		t.Fatalf("expected multiple of 5, got %d ok=%v", short2, ok)
 	}
 
-	// long > short → not ok
+	// Independent market prices can put long above short; cap it at short.
 	cfg3 := DefaultPricingConfig()
-	_, _, ok, reason := ComputeSuggested(
-		quotesWithShorts(90, 98, 100, 102, 105),
-		quotesWithLongs([]int64{300, 301, 302, 303, 304}, []int64{300, 301, 302, 303, 304}),
+	short3, long3, ok, reason := ComputeSuggested(
+		quotesWithShorts(85, 86, 87, 88, 89),
+		quotesWithLongs([]int64{85, 86, 87, 88, 89}, []int64{90, 91, 92, 93, 94}),
 		cfg3)
-	if ok {
-		t.Fatalf("expected not ok when long > short, reason=%q", reason)
+	if !ok || short3 != 87 || long3 == nil || *long3 != 87 {
+		t.Fatalf("expected valid 87/87 quote, got short=%d long=%v ok=%v reason=%q", short3, long3, ok, reason)
 	}
 }
 
