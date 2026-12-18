@@ -39,6 +39,7 @@ func New(token string, logger *logfx.Logger) *Client {
 		BaseClient: platform.NewBaseClient(
 			platform.PlatformYoupin, "https://api.youpin898.com", logger,
 			httpclient.WithRateLimit(3, 2),
+			httpclient.With429Cooldown(token),
 		),
 		token:       token,
 		deviceToken: dev,
@@ -498,7 +499,7 @@ func (c *Client) call(ctx context.Context, method, path string, query map[string
 	if statusCode >= 400 {
 		return fmt.Errorf("youpin API returned HTTP %d: %s", statusCode, string(body))
 	}
-	if err := c.checkAPIError(body); err != nil {
+	if err := c.checkAPIError(path, body); err != nil {
 		return err
 	}
 	return json.Unmarshal(body, result)
@@ -547,7 +548,7 @@ func parseYoupin[T any](body []byte) (T, error) {
 }
 
 // checkAPIError checks for known YouPin error codes in the response.
-func (c *Client) checkAPIError(body []byte) error {
+func (c *Client) checkAPIError(path string, body []byte) error {
 	var resp struct {
 		Code  int `json:"Code"`
 		CodeL int `json:"code"`
@@ -570,7 +571,7 @@ func (c *Client) checkAPIError(body []byte) error {
 		return nil
 	}
 	if code != 0 {
-		c.Log.Warn("youpin: API returned non-zero code", "code", code)
+		c.Log.Warn("youpin: API returned non-zero code", "path", path, "code", code)
 	}
 	return nil
 }

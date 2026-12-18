@@ -4,6 +4,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/CsJsss/CS2Ledger/pkg/service/account"
+	"github.com/CsJsss/CS2Ledger/pkg/service/analytics"
 	"github.com/CsJsss/CS2Ledger/pkg/service/bill"
 	"github.com/CsJsss/CS2Ledger/pkg/service/inventory"
 	"github.com/CsJsss/CS2Ledger/pkg/service/market"
@@ -21,6 +22,7 @@ type Service struct {
 	p   pnl.PnlInterface
 	rnt rental.RentalInterface
 	mkt market.MarketInterface
+	anl analytics.AnalyticsInterface
 	cfg configfx.Config
 }
 
@@ -32,22 +34,18 @@ func New(
 	p pnl.PnlInterface,
 	rnt rental.RentalInterface,
 	mkt market.MarketInterface,
+	anl analytics.AnalyticsInterface,
 	cfg configfx.Config,
 ) *Service {
 	s := &Service{
-		acc: acc,
-		b:   b,
-		trd: trd,
-		inv: inv,
-		p:   p,
-		rnt: rnt,
-		mkt: mkt,
-		cfg: cfg,
+		acc: acc, b: b, trd: trd, inv: inv,
+		p: p, rnt: rnt, mkt: mkt, anl: anl, cfg: cfg,
 	}
 	inv.SetPriceProvider(mkt)
 	inv.SetPriceSource(cfg.PriceSource)
 	trd.SetPriceProvider(mkt)
 	trd.SetPriceSource(cfg.PriceSource)
+	// Leave analytics csqaq client lazy-init (it'll find csqaq account on first Refresh)
 	return s
 }
 
@@ -59,5 +57,6 @@ func (s *Service) Pnl() pnl.PnlInterface                   { return s.p }
 func (s *Service) Rental() rental.RentalInterface          { return s.rnt }
 func (s *Service) Market() market.MarketInterface          { return s.mkt }
 func (s *Service) Config() *configfx.Config                { return &s.cfg }
+func (s *Service) Analytics() analytics.AnalyticsInterface { return s.anl }
 
 var Module = fx.Module("service", fx.Provide(New))

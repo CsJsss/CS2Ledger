@@ -8,8 +8,11 @@
         ├── <Sidebar>                // 导航
         │     ├── <NavItem to="/dashboard" />
         │     ├── <NavItem to="/inventory" />        // 在库物品
-        │     ├── <NavItem to="/trades" />           // 交易记录
         │     ├── <NavItem to="/trades/completed" /> // 已完成交易（含利润）
+        │     ├── <NavItem to="/pnl" />
+        │     ├── <NavItem to="/ranking" />
+        │     ├── <NavItem to="/rental" />
+        │     ├── <NavItem to="/bill" />
         │     ├── <NavItem to="/accounts" />
         │     └── <NavItem to="/settings" />
         │
@@ -19,20 +22,19 @@
         └── <main>                   // React Router <Outlet />
               ├── DashboardPage          ( /dashboard )
               ├── InventoryPage          ( /inventory )
-              │     └── InventoryDetailPage ( /inventory/:id )
-              ├── TradeListPage          ( /trades )
+              ├── InventoryDetailPage    ( /inventory/:accountId/:assetId )
               ├── CompletedTradesPage    ( /trades/completed )
               ├── PnLPage               ( /pnl )
-              ├── AccountListPage        ( /accounts )
-              ├── AccountDetailPage      ( /accounts/:id )
+              ├── RankingPage            ( /ranking )
+              ├── RentalPage             ( /rental )
+              ├── BillPage               ( /bill )
+              ├── AccountsPage           ( /accounts )
               └── SettingsPage           ( /settings )
 ```
 
 ## Routing
 
-使用 React Router v7，以 `AppLayout` 为父路由，子路由覆盖 8 个页面路径。根路径 `/` 重定向到 `/dashboard`。
-
-路由表：dashboard、inventory、inventory/:id、trades、trades/completed、pnl、accounts、accounts/:id、settings。
+使用 React Router v7，以 `AppLayout` 为父路由。根路径 `/` 重定向到 `/dashboard`，`/trades` 重定向到 `/trades/completed`。完整路由见 [App.tsx](../frontend/src/App.tsx)。
 
 ## Page Design
 
@@ -84,7 +86,7 @@
 │  │  名称: AK-47 | 红线 (崭新出厂)                 │      │
 │  │  平台: BUFF  |  资产ID: 123456789             │      │
 │  │  买入时间: 2025-01-15  |  买入价格: ¥850.00    │      │
-│  │  当前状态: 在售 / 出租中 / 仓库中               │      │
+│  │  当前状态: 在售 / 仓库中                        │      │
 │  └─────────────────────────────────────────────┘      │
 │                                                       │
 │  ┌─────────────────────────────────────────────┐      │
@@ -133,7 +135,7 @@
 | 平台 | |
 | 出租天数 | 累计出租天数 |
 | 租金收入 | 累计租金（元） |
-| 当前状态 | 在售 / 出租中 / 仓库中 |
+| 当前状态 | 在售 / 仓库中 |
 | 浮动盈亏 | 如在售：当前售价 - 买入价 |
 
 点击行 → 进入 `/inventory/:id` 详情页。
@@ -153,6 +155,8 @@
 | 账户列表 | Infinity | 仅手动修改时变化 |
 
 Mutation 操作（创建/删除账户、触发同步）在成功后 invalidate 相关查询缓存，确保数据一致性。
+
+租赁页用 `['leasePreview', accountId]` 保存本次会话内的手动运行快照，禁用自动请求并设置 `gcTime: Infinity`。通过 `['leaseRun', accountId]` 查询当前运行模式，返回页面时仍显示进度。保存策略、暂停或恢复单件会重置对应快照。后台调度结果由操作历史每分钟刷新。详见 [useLease.ts](../frontend/src/hooks/useLease.ts)。
 
 ### Zustand (Client State)
 

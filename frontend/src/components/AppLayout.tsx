@@ -27,6 +27,7 @@ import ReceiptIcon from '@mui/icons-material/Receipt';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import SettingsIcon from '@mui/icons-material/Settings';
+import SellIcon from '@mui/icons-material/Sell';
 import { useAccounts } from '../hooks/useAccounts';
 import { useUIStore } from '../store/uiStore';
 
@@ -39,6 +40,8 @@ const navItems = [
   { to: '/inventory', label: '持仓', icon: <InventoryIcon fontSize="small" /> },
   { to: '/trades/completed', label: '交易记录', icon: <ReceiptIcon fontSize="small" /> },
   { to: '/pnl', label: '盈亏', icon: <TrendingUpIcon fontSize="small" /> },
+  { to: '/ranking', label: '排行榜', icon: <TrendingUpIcon fontSize="small" /> },
+  { to: '/rental', label: '租赁', icon: <SellIcon fontSize="small" /> },
   { to: '/bill', label: '资金流水', icon: <ReceiptIcon fontSize="small" /> },
   { to: '/accounts', label: '账户管理', icon: <AccountBalanceIcon fontSize="small" /> },
   { to: '/settings', label: '设置', icon: <SettingsIcon fontSize="small" /> },
@@ -134,14 +137,19 @@ export default function AppLayout() {
           >
             <Chip
               label={
-                selectedAccount
-                  ? `${selectedAccount.name} · ${platformLabel(selectedAccount.platform)}`
-                  : '所有账号'
+                <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {selectedAccount
+                      ? `${selectedAccount.name} · ${platformLabel(selectedAccount.platform)}`
+                      : '所有账号'}
+                  </Box>
+                  <ExpandMoreIcon fontSize="small" />
+                </Box>
               }
               variant="outlined"
               size="small"
-              deleteIcon={<ExpandMoreIcon />}
-              onDelete={() => {}}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(anchorEl)}
               onClick={(e) => setAnchorEl(e.currentTarget)}
               sx={{
                 cursor: 'pointer',

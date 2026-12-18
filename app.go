@@ -4,10 +4,13 @@ import (
 	"context"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
+	"github.com/CsJsss/CS2Ledger/pkg/orm"
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
 	"github.com/CsJsss/CS2Ledger/pkg/service"
+	"github.com/CsJsss/CS2Ledger/pkg/service/analytics"
 	"github.com/CsJsss/CS2Ledger/pkg/service/bill"
 	"github.com/CsJsss/CS2Ledger/pkg/service/inventory"
+	"github.com/CsJsss/CS2Ledger/pkg/service/leaseauto"
 	"github.com/CsJsss/CS2Ledger/pkg/service/market"
 	"github.com/CsJsss/CS2Ledger/pkg/service/pnl"
 	"github.com/CsJsss/CS2Ledger/pkg/service/sync"
@@ -34,27 +37,35 @@ type App struct {
 	log        *logfx.Logger
 	svc        *service.Service
 	syncEngine *sync.Engine
+	lease      leaseauto.LeaseInterface
+	leaseSched *leaseauto.Scheduler
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.log.Info("Wails started")
 	a.svc.Market().StartAutoRefresh(ctx)
+	a.leaseSched.Start(ctx)
 }
 
 func (a *App) shutdown(ctx context.Context) {
 	a.log.Info("Wails shutting down")
+	a.leaseSched.Stop()
 }
 
 func NewApp(
 	log *logfx.Logger,
 	svc *service.Service,
 	syncEngine *sync.Engine,
+	lease leaseauto.LeaseInterface,
+	leaseSched *leaseauto.Scheduler,
 ) *App {
 	return &App{
 		log:        log,
 		svc:        svc,
 		syncEngine: syncEngine,
+		lease:      lease,
+		leaseSched: leaseSched,
 	}
 }
 
@@ -279,4 +290,102 @@ func (a *App) UpdateSettings(s *UserSettings) error {
 	})
 	a.svc.Inventory().SetPriceSource(s.PriceSource)
 	return nil
+}
+
+// RefreshPrices starts a full price refresh from csqaq. Progress is emitted via
+// Wails Events as "price-refresh-progress" with (current, total) ints.
+func (a *App) RefreshPrices() error {
+	return a.svc.Analytics().Refresh(a.ctx)
+}
+
+// QueryArbitrage returns a paginated, filtered, sorted page of arbitrage opportunities.
+func (a *App) QueryArbitrage(filter orm.GoodsPriceFilter) (*orm.GoodsPriceQueryResult, error) {
+	return a.svc.Analytics().Query(filter)
+}
+
+// ToggleStar toggles the starred state of a goods_price item.
+func (a *App) ToggleStar(goodID int, variantKey string) error {
+	return a.svc.Analytics().ToggleStar(goodID, variantKey)
+}
+
+// GetPriceHistory returns historical snapshots for a starred item.
+func (a *App) GetPriceHistory(goodID int, variantKey string) ([]model.GoodsPriceHistory, error) {
+	return a.svc.Analytics().GetPriceHistory(goodID, variantKey)
+}
+
+// GetAnalyticsConfig returns the current analytics configuration.
+func (a *App) GetAnalyticsConfig() (*analytics.Config, error) {
+	return a.svc.Analytics().GetConfig()
+}
+
+// SaveAnalyticsConfig saves the analytics configuration.
+func (a *App) SaveAnalyticsConfig(cfg analytics.Config) error {
+	return a.svc.Analytics().SaveConfig(cfg)
+}
+
+// GetLeaseIncome returns the account rental income analysis.
+func (a *App) GetLeaseIncome(accountID uint, fromMs, toMs int64) (*leaseauto.LeaseIncome, error) {
+	return a.lease.GetLeaseIncome(accountID, fromMs, toMs)
+}
+
+// ListLeasePolicies lists the account's lease automation policies.
+func (a *App) ListLeasePolicies(accountID uint) ([]model.LeasePolicy, error) {
+	return a.lease.ListLeasePolicies(accountID)
+}
+
+// PreviewLeasePlan runs one read-only planning round.
+func (a *App) PreviewLeasePlan(accountID uint) (*leaseauto.LeasePreview, error) {
+	return a.lease.PreviewLeasePlan(a.ctx, accountID)
+}
+
+// SaveLeasePolicy saves a lease policy with revision compare-and-swap.
+func (a *App) SaveLeasePolicy(p model.LeasePolicy) error {
+	return a.lease.SaveLeasePolicy(p)
+}
+
+// ListLeaseActions lists recent lease automation actions.
+func (a *App) ListLeaseActions(accountID uint, limit int) ([]model.LeaseAction, error) {
+	return a.lease.ListLeaseActions(accountID, limit)
+}
+
+// RunLeaseOnce runs one managed round (reconcile + plan + execute).
+func (a *App) RunLeaseOnce(accountID uint) (*leaseauto.LeasePreview, error) {
+	return a.lease.RunLeaseOnce(a.ctx, accountID)
+}
+
+// SetLeasePaused pauses or resumes one target's automation.
+func (a *App) SetLeasePaused(accountID uint, resourceKey, reason string, paused bool) error {
+	return a.lease.SetLeasePaused(accountID, resourceKey, reason, paused)
+}
+
+func (a *App) SaveLeaseSettings(p model.LeasePolicy, categories, items, excludes []string, templates []model.LeasePolicy) error {
+	return a.lease.SaveLeaseSettings(p, categories, items, excludes, templates)
+}
+
+// SimulateLeaseOnce only runs when simulation mode is still active.
+func (a *App) SimulateLeaseOnce(accountID uint) (*leaseauto.LeasePreview, error) {
+	return a.lease.SimulateLeaseOnce(a.ctx, accountID)
+}
+
+// ListLeaseAssets exposes only asset IDs and display names for the picker.
+func (a *App) ListLeaseAssets(accountID uint) (map[string]string, error) {
+	names := map[string]string{}
+	if accountID == 0 {
+		return names, nil
+	}
+	items, err := a.svc.Inventory().List(accountID, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if item.AccountID != accountID || item.AssetID == "" {
+			continue
+		}
+		name := item.ItemName
+		if name == "" {
+			name = item.MarketHashName
+		}
+		names[item.AssetID] = name
+	}
+	return names, nil
 }

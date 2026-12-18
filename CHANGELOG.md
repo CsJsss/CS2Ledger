@@ -5,6 +5,18 @@ All notable changes to CS2 Ledger will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Cross-platform price rankings with filters, favorites and price history.
+- YouPin rental previews, simulation, scheduled management, per-item pauses and action history. Previews and run progress stay available when switching pages.
+- Rental income summaries, daily trends and bill details by account and date range.
+
+### Known issues
+
+- Repricing a sublet listing can disable its 0CD setting. Check the listing in YouPin after repricing, even if the order still shows subletting as enabled.
+
 ## [0.1.4] - 2026-05-25
 
 ### Fixed

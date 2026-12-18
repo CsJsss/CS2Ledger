@@ -38,7 +38,8 @@ cs2-ledger/
 │   ├── model/                    # GORM 实体（纯 struct，无 Fx）
 │   │   ├── account.go            # 平台账户
 │   │   ├── trade.go              # 交易记录（含自引用 FIFO 匹配）
-│   │   ├── inventory.go          # 库存物品（含状态：在库/在售/出租中）
+│   │   ├── inventory.go          # 库存物品（在库、在售）
+│   │   ├── lease.go              # 租赁策略、观测状态和操作历史
 │   │   ├── rental.go             # 出租记录
 │   │   └── pnl.go                # 每日盈亏聚合
 │   │
@@ -58,8 +59,8 @@ cs2-ledger/
 │   │   ├── factory/              # ClientFactory：根据平台名创建客户端
 │   │   ├── buff/                 # BUFF 163 客户端（Cookie 认证）
 │   │   ├── youpin/               # 悠悠有品客户端（Bearer Token 认证）
-│   │   ├── c5/                   # C5Game 客户端（API Key 认证，规划中）
-│   │   └── igxe/                 # IGXE/ECOsteam 客户端（RSA 签名认证，规划中）
+│   │   ├── c5/                   # C5 客户端
+│   │   └── igxe/                 # IGXE 客户端
 │   │
 │   └── service/                  # 业务逻辑层（Module + Service 合并到 service.go）
 │       ├── account/service.go    # 账户 CRUD
@@ -90,7 +91,7 @@ cs2-ledger/
 纯 GORM struct，不依赖 Fx，不包含业务逻辑。五个核心实体：
 - **Account**：平台账户（name、platform、cookie、余额、状态、同步时间）
 - **TradeRecord**：买卖记录（asset_id、item_name、trade_type、价格/费用以分为单位、external_id 用于去重、matched_buy_trade_id 自引用用于 FIFO 匹配）
-- **InventoryItem**：库存物品（status 枚举：in_inventory / listed / rented、listed_price）
+- **InventoryItem**：库存状态为 `in_inventory` 或 `listed`，租赁对象由 `LeaseTarget` 单独跟踪
 - **RentalRecord**：出租记录（asset_id、收入、天数、起止时间）
 - **PnlDaily**：每日盈亏聚合（trade_count、gross_pl、fee、net_pl，按 account_id + date 唯一）
 
@@ -113,14 +114,16 @@ cs2-ledger/
 
 ### `pkg/service` — 业务逻辑层
 
-每个 service 是一个包，包含一个 `Service` struct、一个 `NewService` 构造函数、业务方法、以及一个 Fx `Module`。所有代码合并在单个 `service.go` 文件中（不拆 `module.go`）。
+服务按业务领域分包，通过 Fx 注册依赖。租赁托管的调度、定价、规划、模拟和执行分别实现于 `pkg/service/leaseauto`。
 
 **核心服务：**
 - **account**：薄 CRUD 包装
 - **trade**：`ListCompletedTrades` 通过代码层匹配卖出与其买入，计算每笔交易的盈亏，生成 `CompletedTradeView`；`GetCompletedTradesSummary` 提供汇总
 - **pnl**：`ProcessPending` 是核心引擎——获取未匹配卖出 → FIFO 匹配买入（按 asset_id、按时间升序）→ 计算 grossPl/fee/netPl → UPSERT pnl_daily（按日聚合）→ 从 inventory 移除已卖出物品。同时提供 `GetSummary`（全量汇总）和 `GetMonthlyBreakdown`（按月分组）
 - **inventory**：`List` 按账户和状态筛选库存；`GetItemDetail` 合并物品信息 + 租赁历史 + 租赁汇总指标
-- **rental**：薄查询包装
+- **rental**：查询本地出租历史。平台账单由 **bill** 同步，收益按账单汇总
+- **leaseauto**：按账号调度预览、模拟与真实托管，通过 `LeaseReader` 和 `LeaseWriter` 读取平台状态、执行并回查操作，详见[租赁设计](youpin-lease-automation.md)
+- **analytics**：刷新排行榜行情，提供筛选、收藏、配置和历史价格查询
 - **sync**：协调整个拉取管道——加载账户 → 创建平台客户端 → 验证凭证 → 并发拉取 buy/sell/balance → 买入写入 trade_records + 创建 inventory → 卖出写入 trade_records → 调用 PnL ProcessPending → 更新账户余额和同步时间
 
 ## Fx 依赖注入
@@ -129,7 +132,7 @@ cs2-ledger/
 
 每个包通过 `var Module = fx.Module("name", fx.Provide(...))` 声明自己的 provider。Service 层同时依赖 `ORMInterface`（查询）和 `logfx.Logger`（日志）。
 
-顶层 `main.go` 将各模块注册到 `fx.New(...)` 容器：基础设施模块（dbfx、logfx、orm、platform、factory）→ 业务服务模块（account、trade、pnl、rental、inventory、sync）→ `fx.Provide(NewApp)` 提供 Wails 绑定对象 → `fx.Populate` 提取全局 App 实例。
+顶层 `main.go` 将基础设施模块和业务服务注册到 `fx.New(...)` 容器，通过 `fx.Provide(NewApp)` 提供 Wails 绑定对象，并用 `fx.Populate` 提取全局 App 实例。
 
 ### 模块依赖
 

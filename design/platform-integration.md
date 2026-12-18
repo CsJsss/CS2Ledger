@@ -2,25 +2,11 @@
 
 ## 设计原则
 
-无官方 API，所有对接通过模拟 HTTP 请求（逆向工程）实现。对外部平台而言，请求等同于用户在浏览器/App 中的操作。
-
-- **遵守平台协议**：不刷接口，仅拉取个人数据，合理频率
-- **凭证本地加密存储**：不传输，不上传
-- **失败兜底**：一个平台挂了不影响其他平台
-- **幂等同步**：通过 external_id 去重，重复拉取不产生重复数据
+Go 客户端使用账号凭据直接访问对应平台。常规同步读取交易、余额和账单，租赁写入由单独的托管策略授权。交易记录按外部 ID 去重。
 
 ## Common Interface
 
-所有平台实现统一的 `Client` 接口，包含四个方法：
-
-- **Verify()** — 测试凭证是否有效（失败时将账户标记为 expired）
-- **FetchBuyHistory(since)** — 增量拉取买入记录，since 为 unix 毫秒时间戳
-- **FetchSellHistory(since)** — 增量拉取卖出记录
-- **FetchBalance()** — 获取账户余额（可用余额 + 求购余额）
-
-所有金额以**分（cent）**为单位，时间戳为 unix 毫秒。每个平台返回统一的 `TradeRecord` 和 `Balance` 结构体，屏蔽平台差异。
-
-`ClientFactory` 根据平台名（"buff" / "youpin" / "c5" / "igxe"）和凭证创建对应的客户端。凭证格式因平台而异。
+[PlatformFactory](../pkg/platform/factory/factory.go) 创建交易客户端和行情数据源。交易平台实现 [Client](../pkg/platform/client.go) 接口，提供 `Verify`、`GetBuyHistory`、`GetSellHistory`、`GetBalance` 和 `GetBillHistory`。各平台支持的数据范围见下表。CSQAQ 通过 `PriceProvider` 提供行情。
 
 ## BUFF (buff.163.com)
 
@@ -40,7 +26,7 @@ Cookie-based 认证。用户提供 `session` cookie，客户端自动管理 `csr
 
 - 分页请求间隔 ≥ 2 秒
 - 出现验证码时暂停同步并通知用户
-- 不需要写操作 CSRF token（CS2 Ledger 只读）
+- BUFF 同步只读取平台数据
 
 ## 悠悠有品 YouPin (api.youpin898.com)
 
@@ -53,12 +39,8 @@ Token-based（JWT Bearer）。用户在悠悠有品 App 中抓包获取 `Authori
 - **凭证验证**：POST 用户信息接口，存在 `Data` 或 `code == 0` 表示有效
 - **买入历史**：分页 POST，`orderStatus=340`（已完成），`paymentAmount` 单位为分
 - **卖出历史**：分页 POST，结构与买入相同
-- **余额**：暂未找到专用余额端点（Steamauto 参考实现中也未包含）。当前返回空 Balance，待后续补充
-
-### 待补充（Phase 2）
-
-- **租金/出租 API**：悠悠有品有租赁业务。Steamauto 参考实现中包含租赁上架/下架/改价端点，以及出租记录列表（`/api/youpin/bff/trade/v1/order/lease/out/list`）。需要用户确认端点后实现
-- **充值/提现记录**：用于完整资金流水追踪
+- **余额和账单**：`GetBalance` 查询账户余额，`GetBillHistory` 拉取资金流水。租赁收益以同步到本地的账单为准。
+- **租赁接口**：悠悠有品通过 `LeaseReader` 读取库存、订单、转租资格、挂单和行情，通过 `LeaseWriter` 提交普通上架、挂单调价及订单开启转租。租售同挂调价与上架时开启 0CD 仍受限。转租调价可能关闭挂单的 0CD 配置，详见[平台实测记录](youpin-lease-gray-runbook.md)。
 
 ## C5 (openapi.c5game.com)
 
@@ -66,12 +48,7 @@ Token-based（JWT Bearer）。用户在悠悠有品 App 中抓包获取 `Authori
 
 API Key 认证。用户在 C5Game 网站 `https://www.c5game.com/user/user/open-api` 获取 AppKey，作为 HTTP header `app-key` 传递。最简洁的认证方式——无 Cookie、无 CSRF、无加密。
 
-### 端点设计
-
-- **Verify / FetchBalance**：`GET /merchant/account/v1/balance`，返回 `{"success": true, "data": {"amount": ...}}`
-- **FetchBuyHistory / FetchSellHistory**：`GET /merchant/order/v1/list`，参数 `status=10`（已完成）、`page`。按订单方向字段区分买卖
-
-注意：C5 使用 **HTTP**（非 HTTPS）协议。
+[C5 客户端](../pkg/platform/c5/client.go) 通过 HTTPS 获取余额、买入订单及详情、卖出订单。
 
 ## IGXE / ECOsteam (openapi.ecosteam.cn)
 
@@ -79,21 +56,17 @@ API Key 认证。用户在 C5Game 网站 `https://www.c5game.com/user/user/open-
 
 RSA-SHA256 签名认证。用户提供 PartnerId 和 RSA 私钥（PEM 格式）。每个请求在 JSON body 中附带 `PartnerId`、`Timestamp`（unix 秒）、`Sign`（对所有参数按键名排序后拼接 `key=value&...`、SHA256 哈希、RSA PKCS1v15 签名、Base64 编码）。
 
-### 端点设计
+[ECO 客户端](../pkg/platform/eco/client.go) 分别查询买入和卖出订单，通过 `GetFundFlow` 获取资金流水。[IGXE 客户端](../pkg/platform/igxe/client.go) 支持查询余额和卖出订单。
 
-- **Verify / FetchBalance**：`POST /Api/Merchant/GetTotalMoney`，返回 `{"ResultCode": "0", "ResultData": {"Money": ...}}`
-- **FetchSellHistory**：`POST /Api/open/order/SellerOrderList`，分页参数 `PageIndex`/`PageSize`，可选 `StartTime`/`EndTime`
-- **FetchBuyHistory**：同上端点（ECOsteam 可能不区分买卖列表，需按订单字段区分）
-- **出租相关**（Phase 2）：`POST /Api/Rent/QuerySelfRentGoods`、`POST /Api/Rent/PublishRentAndSaleGoods`
+## 客户端能力
 
-## 实现状态
-
-| 平台 | 买入历史 | 卖出历史 | 余额 | 租金 | 备注 |
-|------|---------|---------|------|------|------|
-| BUFF | 已完成 | 已完成 | 已完成 | — | Cookie 认证 |
-| 悠悠有品 | 已完成 | 已完成 | 待补充 | Phase 2 | Bearer Token 认证 |
-| C5 | 待实现 | 待实现 | 待实现 | — | API Key 认证 |
-| IGXE | 待实现 | 待实现 | 待实现 | Phase 2 | RSA 签名认证 |
+| 平台 | 买入历史 | 卖出历史 | 余额 | 账单 | 租赁托管 |
+| --- | --- | --- | --- | --- | --- |
+| BUFF | 支持 | 支持 | 支持 | — | — |
+| 悠悠有品 | 支持 | 支持 | 支持 | 支持 | 支持 |
+| C5 | 支持 | 支持 | 支持 | — | — |
+| ECO | 支持 | 支持 | 支持 | 支持 | — |
+| IGXE | — | 支持 | 支持 | — | — |
 
 ## 同步策略
 

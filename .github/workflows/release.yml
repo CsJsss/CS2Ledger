@@ -37,6 +37,15 @@ jobs:
 
       - run: cd frontend && npm ci
 
+      - name: Test Go packages
+        run: go test ./...
+
+      - name: Test and lint frontend
+        run: |
+          cd frontend
+          npm run test
+          npm run lint
+
       - name: Build Linux binary
         env:
           CGO_ENABLED: 1

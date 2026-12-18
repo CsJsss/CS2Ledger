@@ -4,7 +4,7 @@
 
 CS2 Ledger 是本地优先的个人 CS2 饰品交易终端。用户提供平台凭证，应用以用户身份拉取交易数据，全部存入本地 SQLite，计算盈亏。
 
-**不做行情看板，不做中心化服务。库存通过 `inventory` 表追踪（含在库/在售/出租中三种状态）。**
+库存与租赁分别记录。一个资产可以同时有租出订单和转租挂单，托管时按平台返回的对象和渠道分别处理。
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -56,7 +56,7 @@ cs2-ledger/
 ├── app.go                    # Wails Bind methods (thin delegates)
 ├── go.mod / go.sum
 │
-├── migrations/               # SQL 迁移文件（按时间戳排序）
+├── migrations/               # SQL 迁移文件（按文件名中的版本号递增）
 │
 ├── pkg/                      # 业务包
 │   ├── utils/
@@ -86,8 +86,8 @@ cs2-ledger/
 │   │   ├── factory/           # ClientFactory
 │   │   ├── buff/
 │   │   ├── youpin/
-│   │   ├── c5/                # (规划中)
-│   │   └── igxe/              # (规划中)
+│   │   ├── c5/                # C5 客户端
+│   │   └── igxe/              # IGXE 客户端
 │   │
 │   └── service/              # Business logic（module 合并到 service.go）
 │       ├── account/
@@ -154,8 +154,10 @@ trade_records (所有买卖记录)
 
 inventory（当前库存状态）
     ├── status = 'in_inventory'  → 仓库中
-    ├── status = 'listed'        → 已在平台挂售（含 listed_price）
-    └── status = 'rented'        → 出租中（配合 rental_records）
+    └── status = 'listed'        → 已在平台挂售（含 listed_price）
+
+lease_targets（租赁观测状态）
+    └── 按账号、对象类型和外部 ID 区分库存资产、租出订单与租赁挂单
 
 pnl_daily（每日盈亏汇总）
     └── 按 (account_id, date) 聚合：trade_count / gross_pl / fee / net_pl
@@ -163,13 +165,15 @@ pnl_daily（每日盈亏汇总）
 
 ## Wails Bind 接口
 
-`app.go` 暴露约 14 个方法给前端，覆盖五个功能域：
+`app.go` 向前端提供以下主要功能。
 
 - **账户管理**：列表、创建、更新、删除、同步触发
 - **库存查询**：列表（按账户和状态筛选）、物品详情（含租赁汇总）
 - **交易查询**：已完成交易列表（含单笔盈亏）、已完成交易汇总
 - **盈亏分析**：总盈亏摘要、按月分组盈亏
 - **仪表盘**：跨账户聚合概览（总净值、库存数、交易数、租金收入）
+- **账单与租赁**：资金流水、收益分析、[悠悠托管](youpin-lease-automation.md)、单件暂停与操作历史
+- **行情排行**：套利查询、刷新行情、收藏、价格历史与配置
 
 前端通过 Wails 自动生成的 TypeScript 绑定（`wailsjs/go/main/App`）调用这些方法，无需手动维护接口定义。
 

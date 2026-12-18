@@ -18,14 +18,14 @@
 
 ## 架构原则
 
-- 所有数据只存本地 SQLite，不做任何上传
+- 账本使用本地 SQLite，平台操作由 Go 客户端直接发起
 - 用户提供平台 Cookie/Token，Go 后端以用户身份请求外部平台
 - Wails Bind 通信 —— Go 暴露函数，前端直接调用，无需 REST 层
-- 平台对接通过模拟 HTTP 请求（逆向），无官方 API
+- 各平台的接口与认证方式见[平台接入文档](design/platform-integration.md)
 
 ## Feature Phases
 
-### Phase 1（当前）: 资产管理 & P&L
+### Phase 1 · 资产管理与盈亏
 - Module A: 账户与平台连接（BUFF/悠悠/C5/IGXE）
 - Module B: 库存管理（快照、对比、详情、导出）
 - Module C: 交易记录 & 成本基准（自动拉取 + 手动录入 + 批次追踪）
@@ -33,5 +33,9 @@
 - Module E: 仪表盘（净值、分布图、排行榜、趋势图）
 - Module F: 数据管理（备份/恢复）
 
-### Phase 2（规划中）: 租赁分析 + 自动化
+### Phase 2 · 行情排行、租赁分析与自动化
+
+- `analytics` 提供套利排行和价格历史，`leaseauto` 负责租赁策略、调度与操作回查。
+- 悠悠租赁支持预览、模拟和真实托管。授权范围、0CD 限制和后续计划见 [ROADMAP.md](ROADMAP.md) 与[租赁设计](design/youpin-lease-automation.md)。
+
 ### Phase 3（规划中）: 策略引擎 + 风控

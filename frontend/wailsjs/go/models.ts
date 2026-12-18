@@ -1,3 +1,22 @@
+export namespace analytics {
+
+	export class Config {
+	    nameRegexList: string[];
+	    platformFees: Record<string, number>;
+
+	    static createFrom(source: any = {}) {
+	        return new Config(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.nameRegexList = source["nameRegexList"];
+	        this.platformFees = source["platformFees"];
+	    }
+	}
+
+}
+
 export namespace bill {
 	
 	export class PaginatedBills {
@@ -323,6 +342,207 @@ export namespace inventory {
 
 }
 
+export namespace leaseauto {
+
+	export class IncomeDay {
+	    Day: string;
+	    RentFen: number;
+	    RenewalFen: number;
+	    FeeFen: number;
+	    NetFen: number;
+
+	    static createFrom(source: any = {}) {
+	        return new IncomeDay(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Day = source["Day"];
+	        this.RentFen = source["RentFen"];
+	        this.RenewalFen = source["RenewalFen"];
+	        this.FeeFen = source["FeeFen"];
+	        this.NetFen = source["NetFen"];
+	    }
+	}
+	export class LeaseIncome {
+	    RentFen: number;
+	    RenewalFen: number;
+	    FeeFen: number;
+	    NetFen: number;
+	    LastBillSyncAt: number;
+	    Days: IncomeDay[];
+	    Bills: model.BillRecord[];
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseIncome(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.RentFen = source["RentFen"];
+	        this.RenewalFen = source["RenewalFen"];
+	        this.FeeFen = source["FeeFen"];
+	        this.NetFen = source["NetFen"];
+	        this.LastBillSyncAt = source["LastBillSyncAt"];
+	        this.Days = this.convertValues(source["Days"], IncomeDay);
+	        this.Bills = this.convertValues(source["Bills"], model.BillRecord);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PlanEntry {
+	    DeliveryState: string;
+	    ReferenceFen: number;
+	    RentFloorFen: number;
+	    Kind: string;
+	    ExternalID: string;
+	    ItemName: string;
+	    AssetID: string;
+	    TemplateID: string;
+	    Eligible?: boolean;
+	    Expiring: boolean;
+	    ExpiresAt: number;
+	    DepositFen?: number;
+	    MaxDays?: number;
+	    CanSell: boolean;
+	    CompensationType?: number;
+	    Category: string;
+	    PricingMode: string;
+	    DepositRange?: platform.DepositRange;
+	    MarketLowShortFen?: number;
+	    MarketLowLongFen?: number;
+	    QuotedAt: number;
+	    PricingReason: string;
+	    Channel: string;
+	    Action: string;
+	    Reason: string;
+	    OutOfScope: boolean;
+	    CurrentShortFen?: number;
+	    CurrentLongFen?: number;
+	    SuggestedShortFen?: number;
+	    SuggestedLongFen?: number;
+	    NextCheckAt: number;
+	    PausedReason: string;
+
+	    static createFrom(source: any = {}) {
+	        return new PlanEntry(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.DeliveryState = source["DeliveryState"];
+	        this.ReferenceFen = source["ReferenceFen"];
+	        this.RentFloorFen = source["RentFloorFen"];
+	        this.Kind = source["Kind"];
+	        this.ExternalID = source["ExternalID"];
+	        this.ItemName = source["ItemName"];
+	        this.AssetID = source["AssetID"];
+	        this.TemplateID = source["TemplateID"];
+	        this.Eligible = source["Eligible"];
+	        this.Expiring = source["Expiring"];
+	        this.ExpiresAt = source["ExpiresAt"];
+	        this.DepositFen = source["DepositFen"];
+	        this.MaxDays = source["MaxDays"];
+	        this.CanSell = source["CanSell"];
+	        this.CompensationType = source["CompensationType"];
+	        this.Category = source["Category"];
+	        this.PricingMode = source["PricingMode"];
+	        this.DepositRange = this.convertValues(source["DepositRange"], platform.DepositRange);
+	        this.MarketLowShortFen = source["MarketLowShortFen"];
+	        this.MarketLowLongFen = source["MarketLowLongFen"];
+	        this.QuotedAt = source["QuotedAt"];
+	        this.PricingReason = source["PricingReason"];
+	        this.Channel = source["Channel"];
+	        this.Action = source["Action"];
+	        this.Reason = source["Reason"];
+	        this.OutOfScope = source["OutOfScope"];
+	        this.CurrentShortFen = source["CurrentShortFen"];
+	        this.CurrentLongFen = source["CurrentLongFen"];
+	        this.SuggestedShortFen = source["SuggestedShortFen"];
+	        this.SuggestedLongFen = source["SuggestedLongFen"];
+	        this.NextCheckAt = source["NextCheckAt"];
+	        this.PausedReason = source["PausedReason"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LeasePreview {
+	    AccountID: number;
+	    CollectedAt: number;
+	    Warnings: string[];
+	    Policies: model.LeasePolicy[];
+	    Targets: model.LeaseTarget[];
+	    Entries: PlanEntry[];
+	    Actions: model.LeaseAction[];
+
+	    static createFrom(source: any = {}) {
+	        return new LeasePreview(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.AccountID = source["AccountID"];
+	        this.CollectedAt = source["CollectedAt"];
+	        this.Warnings = source["Warnings"];
+	        this.Policies = this.convertValues(source["Policies"], model.LeasePolicy);
+	        this.Targets = this.convertValues(source["Targets"], model.LeaseTarget);
+	        this.Entries = this.convertValues(source["Entries"], PlanEntry);
+	        this.Actions = this.convertValues(source["Actions"], model.LeaseAction);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace main {
 	
 	export class DailyBillPoint {
@@ -486,6 +706,252 @@ export namespace model {
 	        this.addTime = source["addTime"];
 	    }
 	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class GoodsPrice {
+	    ID: number;
+	    // Go type: time
+	    CreatedAt: any;
+	    // Go type: time
+	    UpdatedAt: any;
+	    // Go type: gorm
+	    DeletedAt: any;
+	    goodId: number;
+	    parentGoodId?: number;
+	    variantKey: string;
+	    variantLabel: string;
+	    name: string;
+	    marketHashName: string;
+	    groupHashName: string;
+	    typeLocalizedName: string;
+	    rarityLocalizedName: string;
+	    exteriorLocalizedName: string;
+	    img: string;
+	    buffSellPrice: number;
+	    buffBuyPrice: number;
+	    buffSellNum: number;
+	    buffBuyNum: number;
+	    yyypSellPrice: number;
+	    yyypBuyPrice: number;
+	    yyypSellNum: number;
+	    yyypBuyNum: number;
+	    yyypLeasePrice: number;
+	    yyypLongLeasePrice: number;
+	    yyypLeaseNum: number;
+	    yyypLeaseAnnual: number;
+	    yyypLongLeaseAnnual: number;
+	    yyypTransferPrice: number;
+	    yyypSteamPrice: number;
+	    c5SellPrice: number;
+	    c5BuyPrice: number;
+	    c5SellNum: number;
+	    c5BuyNum: number;
+	    c5LeasePrice: number;
+	    c5LongLeasePrice: number;
+	    igxeSellPrice: number;
+	    igxeBuyPrice: number;
+	    igxeSellNum: number;
+	    igxeBuyNum: number;
+	    igxeLeasePrice: number;
+	    igxeLongLeasePrice: number;
+	    igxeLeaseNum: number;
+	    ecoSellPrice: number;
+	    ecoBuyPrice: number;
+	    ecoSellNum: number;
+	    ecoBuyNum: number;
+	    sellPriceRate1: number;
+	    sellPriceRate7: number;
+	    sellPriceRate15: number;
+	    sellPriceRate30: number;
+	    sellPriceRate90: number;
+	    sellPriceRate180: number;
+	    sellPriceRate365: number;
+	    statistic: number;
+	    rankNum: number;
+	    rankNumChange: number;
+	    turnoverNumber: number;
+	    turnoverAvgPrice: number;
+	    minFloat: number;
+	    maxFloat: number;
+	    buffId: number;
+	    yyypId: number;
+	    c5Id: number;
+	    igxeId: number;
+	    ecoId: number;
+	    ecoSkuId: string;
+	    defIndex: number;
+	    paintIndex: number;
+	    bestBuyPlatform: string;
+	    bestBuyPrice: number;
+	    bestSellPlatform: string;
+	    bestSellPrice: number;
+	    maxSpread: number;
+	    maxSpreadRate: number;
+	    isStarred: boolean;
+	    rawJson: string;
+	    csqaqUpdatedAt: number;
+
+	    static createFrom(source: any = {}) {
+	        return new GoodsPrice(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ID = source["ID"];
+	        this.CreatedAt = this.convertValues(source["CreatedAt"], null);
+	        this.UpdatedAt = this.convertValues(source["UpdatedAt"], null);
+	        this.DeletedAt = this.convertValues(source["DeletedAt"], null);
+	        this.goodId = source["goodId"];
+	        this.parentGoodId = source["parentGoodId"];
+	        this.variantKey = source["variantKey"];
+	        this.variantLabel = source["variantLabel"];
+	        this.name = source["name"];
+	        this.marketHashName = source["marketHashName"];
+	        this.groupHashName = source["groupHashName"];
+	        this.typeLocalizedName = source["typeLocalizedName"];
+	        this.rarityLocalizedName = source["rarityLocalizedName"];
+	        this.exteriorLocalizedName = source["exteriorLocalizedName"];
+	        this.img = source["img"];
+	        this.buffSellPrice = source["buffSellPrice"];
+	        this.buffBuyPrice = source["buffBuyPrice"];
+	        this.buffSellNum = source["buffSellNum"];
+	        this.buffBuyNum = source["buffBuyNum"];
+	        this.yyypSellPrice = source["yyypSellPrice"];
+	        this.yyypBuyPrice = source["yyypBuyPrice"];
+	        this.yyypSellNum = source["yyypSellNum"];
+	        this.yyypBuyNum = source["yyypBuyNum"];
+	        this.yyypLeasePrice = source["yyypLeasePrice"];
+	        this.yyypLongLeasePrice = source["yyypLongLeasePrice"];
+	        this.yyypLeaseNum = source["yyypLeaseNum"];
+	        this.yyypLeaseAnnual = source["yyypLeaseAnnual"];
+	        this.yyypLongLeaseAnnual = source["yyypLongLeaseAnnual"];
+	        this.yyypTransferPrice = source["yyypTransferPrice"];
+	        this.yyypSteamPrice = source["yyypSteamPrice"];
+	        this.c5SellPrice = source["c5SellPrice"];
+	        this.c5BuyPrice = source["c5BuyPrice"];
+	        this.c5SellNum = source["c5SellNum"];
+	        this.c5BuyNum = source["c5BuyNum"];
+	        this.c5LeasePrice = source["c5LeasePrice"];
+	        this.c5LongLeasePrice = source["c5LongLeasePrice"];
+	        this.igxeSellPrice = source["igxeSellPrice"];
+	        this.igxeBuyPrice = source["igxeBuyPrice"];
+	        this.igxeSellNum = source["igxeSellNum"];
+	        this.igxeBuyNum = source["igxeBuyNum"];
+	        this.igxeLeasePrice = source["igxeLeasePrice"];
+	        this.igxeLongLeasePrice = source["igxeLongLeasePrice"];
+	        this.igxeLeaseNum = source["igxeLeaseNum"];
+	        this.ecoSellPrice = source["ecoSellPrice"];
+	        this.ecoBuyPrice = source["ecoBuyPrice"];
+	        this.ecoSellNum = source["ecoSellNum"];
+	        this.ecoBuyNum = source["ecoBuyNum"];
+	        this.sellPriceRate1 = source["sellPriceRate1"];
+	        this.sellPriceRate7 = source["sellPriceRate7"];
+	        this.sellPriceRate15 = source["sellPriceRate15"];
+	        this.sellPriceRate30 = source["sellPriceRate30"];
+	        this.sellPriceRate90 = source["sellPriceRate90"];
+	        this.sellPriceRate180 = source["sellPriceRate180"];
+	        this.sellPriceRate365 = source["sellPriceRate365"];
+	        this.statistic = source["statistic"];
+	        this.rankNum = source["rankNum"];
+	        this.rankNumChange = source["rankNumChange"];
+	        this.turnoverNumber = source["turnoverNumber"];
+	        this.turnoverAvgPrice = source["turnoverAvgPrice"];
+	        this.minFloat = source["minFloat"];
+	        this.maxFloat = source["maxFloat"];
+	        this.buffId = source["buffId"];
+	        this.yyypId = source["yyypId"];
+	        this.c5Id = source["c5Id"];
+	        this.igxeId = source["igxeId"];
+	        this.ecoId = source["ecoId"];
+	        this.ecoSkuId = source["ecoSkuId"];
+	        this.defIndex = source["defIndex"];
+	        this.paintIndex = source["paintIndex"];
+	        this.bestBuyPlatform = source["bestBuyPlatform"];
+	        this.bestBuyPrice = source["bestBuyPrice"];
+	        this.bestSellPlatform = source["bestSellPlatform"];
+	        this.bestSellPrice = source["bestSellPrice"];
+	        this.maxSpread = source["maxSpread"];
+	        this.maxSpreadRate = source["maxSpreadRate"];
+	        this.isStarred = source["isStarred"];
+	        this.rawJson = source["rawJson"];
+	        this.csqaqUpdatedAt = source["csqaqUpdatedAt"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class GoodsPriceHistory {
+	    ID: number;
+	    // Go type: time
+	    CreatedAt: any;
+	    // Go type: time
+	    UpdatedAt: any;
+	    // Go type: gorm
+	    DeletedAt: any;
+	    goodId: number;
+	    variantKey: string;
+	    bestBuyPlatform: string;
+	    bestBuyPrice: number;
+	    bestSellPlatform: string;
+	    bestSellPrice: number;
+	    maxSpread: number;
+	    maxSpreadRate: number;
+	    rawJson: string;
+	    recordedAt: string;
+
+	    static createFrom(source: any = {}) {
+	        return new GoodsPriceHistory(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ID = source["ID"];
+	        this.CreatedAt = this.convertValues(source["CreatedAt"], null);
+	        this.UpdatedAt = this.convertValues(source["UpdatedAt"], null);
+	        this.DeletedAt = this.convertValues(source["DeletedAt"], null);
+	        this.goodId = source["goodId"];
+	        this.variantKey = source["variantKey"];
+	        this.bestBuyPlatform = source["bestBuyPlatform"];
+	        this.bestBuyPrice = source["bestBuyPrice"];
+	        this.bestSellPlatform = source["bestSellPlatform"];
+	        this.bestSellPrice = source["bestSellPrice"];
+	        this.maxSpread = source["maxSpread"];
+	        this.maxSpreadRate = source["maxSpreadRate"];
+	        this.rawJson = source["rawJson"];
+	        this.recordedAt = source["recordedAt"];
+	    }
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -764,6 +1230,273 @@ export namespace model {
 		    return a;
 		}
 	}
+	export class LeaseAction {
+	    ID: number;
+	    // Go type: time
+	    CreatedAt: any;
+	    // Go type: time
+	    UpdatedAt: any;
+	    // Go type: gorm
+	    DeletedAt: any;
+	    actionId: string;
+	    runId: string;
+	    accountId: number;
+	    resourceKey: string;
+	    itemName: string;
+	    operation: string;
+	    assetId: string;
+	    receiptCommodityId: string;
+	    policyRevision: number;
+	    beforeJson: string;
+	    desiredJson: string;
+	    status: string;
+	    reason: string;
+	    attempts: number;
+	    confirmedAt: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseAction(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ID = source["ID"];
+	        this.CreatedAt = this.convertValues(source["CreatedAt"], null);
+	        this.UpdatedAt = this.convertValues(source["UpdatedAt"], null);
+	        this.DeletedAt = this.convertValues(source["DeletedAt"], null);
+	        this.actionId = source["actionId"];
+	        this.runId = source["runId"];
+	        this.accountId = source["accountId"];
+	        this.resourceKey = source["resourceKey"];
+	        this.itemName = source["itemName"];
+	        this.operation = source["operation"];
+	        this.assetId = source["assetId"];
+	        this.receiptCommodityId = source["receiptCommodityId"];
+	        this.policyRevision = source["policyRevision"];
+	        this.beforeJson = source["beforeJson"];
+	        this.desiredJson = source["desiredJson"];
+	        this.status = source["status"];
+	        this.reason = source["reason"];
+	        this.attempts = source["attempts"];
+	        this.confirmedAt = source["confirmedAt"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LeaseDepositOverride {
+	    assetId: string;
+	    minBp: number;
+	    maxBp: number;
+	    positionBp: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseDepositOverride(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.assetId = source["assetId"];
+	        this.minBp = source["minBp"];
+	        this.maxBp = source["maxBp"];
+	        this.positionBp = source["positionBp"];
+	    }
+	}
+	export class LeasePolicy {
+	    ID: number;
+	    // Go type: time
+	    CreatedAt: any;
+	    // Go type: time
+	    UpdatedAt: any;
+	    // Go type: gorm
+	    DeletedAt: any;
+	    accountId: number;
+	    scopeType: string;
+	    scopeId: string;
+	    revision: number;
+	    mode: string;
+	    enabled: boolean;
+	    authListNormal: boolean;
+	    authRepriceNormal: boolean;
+	    authRepriceSublet: boolean;
+	    authEnableSublet: boolean;
+	    minRentBp: number;
+	    includeNames: string;
+	    excludeNames: string;
+	    minDailyRentFen: number;
+	    maxDailyRentFen: number;
+	    coefficientBp: number;
+	    pricingMode: string;
+	    longEnabled: boolean;
+	    longLeaseDays: number;
+	    depositMinBp: number;
+	    depositMaxBp: number;
+	    depositOverrides: LeaseDepositOverride[];
+	    depositPositionBp?: number;
+	    maxDays: number;
+	    compensationType?: number;
+	    cycleMinutes: number;
+	    timezone: string;
+	    roundCap: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeasePolicy(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ID = source["ID"];
+	        this.CreatedAt = this.convertValues(source["CreatedAt"], null);
+	        this.UpdatedAt = this.convertValues(source["UpdatedAt"], null);
+	        this.DeletedAt = this.convertValues(source["DeletedAt"], null);
+	        this.accountId = source["accountId"];
+	        this.scopeType = source["scopeType"];
+	        this.scopeId = source["scopeId"];
+	        this.revision = source["revision"];
+	        this.mode = source["mode"];
+	        this.enabled = source["enabled"];
+	        this.authListNormal = source["authListNormal"];
+	        this.authRepriceNormal = source["authRepriceNormal"];
+	        this.authRepriceSublet = source["authRepriceSublet"];
+	        this.authEnableSublet = source["authEnableSublet"];
+	        this.minRentBp = source["minRentBp"];
+	        this.includeNames = source["includeNames"];
+	        this.excludeNames = source["excludeNames"];
+	        this.minDailyRentFen = source["minDailyRentFen"];
+	        this.maxDailyRentFen = source["maxDailyRentFen"];
+	        this.coefficientBp = source["coefficientBp"];
+	        this.pricingMode = source["pricingMode"];
+	        this.longEnabled = source["longEnabled"];
+	        this.longLeaseDays = source["longLeaseDays"];
+	        this.depositMinBp = source["depositMinBp"];
+	        this.depositMaxBp = source["depositMaxBp"];
+	        this.depositOverrides = this.convertValues(source["depositOverrides"], LeaseDepositOverride);
+	        this.depositPositionBp = source["depositPositionBp"];
+	        this.maxDays = source["maxDays"];
+	        this.compensationType = source["compensationType"];
+	        this.cycleMinutes = source["cycleMinutes"];
+	        this.timezone = source["timezone"];
+	        this.roundCap = source["roundCap"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LeaseTarget {
+	    ID: number;
+	    // Go type: time
+	    CreatedAt: any;
+	    // Go type: time
+	    UpdatedAt: any;
+	    // Go type: gorm
+	    DeletedAt: any;
+	    accountId: number;
+	    kind: string;
+	    externalId: string;
+	    assetId: string;
+	    orderId: string;
+	    commodityId: string;
+	    templateId: string;
+	    category: string;
+	    channel: string;
+	    eligible?: boolean;
+	    expiresAt: number;
+	    observedAt: number;
+	    fingerprint: string;
+	    lastConfirmedPrice: number;
+	    firstConfirmedPrice: number;
+	    firstConfirmedAt: number;
+	    lastConfirmedLongPrice?: number;
+	    firstConfirmedLongPrice?: number;
+	    firstConfirmedLongAt: number;
+	    lastPriceChangeAt: number;
+	    autoListed: boolean;
+	    pausedReason: string;
+	    nextCheckAt: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseTarget(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ID = source["ID"];
+	        this.CreatedAt = this.convertValues(source["CreatedAt"], null);
+	        this.UpdatedAt = this.convertValues(source["UpdatedAt"], null);
+	        this.DeletedAt = this.convertValues(source["DeletedAt"], null);
+	        this.accountId = source["accountId"];
+	        this.kind = source["kind"];
+	        this.externalId = source["externalId"];
+	        this.assetId = source["assetId"];
+	        this.orderId = source["orderId"];
+	        this.commodityId = source["commodityId"];
+	        this.templateId = source["templateId"];
+	        this.category = source["category"];
+	        this.channel = source["channel"];
+	        this.eligible = source["eligible"];
+	        this.expiresAt = source["expiresAt"];
+	        this.observedAt = source["observedAt"];
+	        this.fingerprint = source["fingerprint"];
+	        this.lastConfirmedPrice = source["lastConfirmedPrice"];
+	        this.firstConfirmedPrice = source["firstConfirmedPrice"];
+	        this.firstConfirmedAt = source["firstConfirmedAt"];
+	        this.lastConfirmedLongPrice = source["lastConfirmedLongPrice"];
+	        this.firstConfirmedLongPrice = source["firstConfirmedLongPrice"];
+	        this.firstConfirmedLongAt = source["firstConfirmedLongAt"];
+	        this.lastPriceChangeAt = source["lastPriceChangeAt"];
+	        this.autoListed = source["autoListed"];
+	        this.pausedReason = source["pausedReason"];
+	        this.nextCheckAt = source["nextCheckAt"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class RentalRecord {
 	    ID: number;
 	    // Go type: time
@@ -822,8 +1555,115 @@ export namespace model {
 
 }
 
+export namespace orm {
+
+	export class GoodsPriceFilter {
+	    BuyPriceMin?: number;
+	    BuyPriceMax?: number;
+	    SellPriceMin?: number;
+	    SellPriceMax?: number;
+	    SpreadMin?: number;
+	    SpreadMax?: number;
+	    SpreadRateMin?: number;
+	    SpreadRateMax?: number;
+	    SellNumMin?: number;
+	    BuyNumMin?: number;
+	    LeaseAnnualMin?: number;
+	    LeaseAnnualMax?: number;
+	    LeaseNumMin?: number;
+	    Types: string[];
+	    Rarities: string[];
+	    Exteriors: string[];
+	    IsStarred?: boolean;
+	    SortBy: string;
+	    SortDir: string;
+	    Page: number;
+	    PageSize: number;
+
+	    static createFrom(source: any = {}) {
+	        return new GoodsPriceFilter(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.BuyPriceMin = source["BuyPriceMin"];
+	        this.BuyPriceMax = source["BuyPriceMax"];
+	        this.SellPriceMin = source["SellPriceMin"];
+	        this.SellPriceMax = source["SellPriceMax"];
+	        this.SpreadMin = source["SpreadMin"];
+	        this.SpreadMax = source["SpreadMax"];
+	        this.SpreadRateMin = source["SpreadRateMin"];
+	        this.SpreadRateMax = source["SpreadRateMax"];
+	        this.SellNumMin = source["SellNumMin"];
+	        this.BuyNumMin = source["BuyNumMin"];
+	        this.LeaseAnnualMin = source["LeaseAnnualMin"];
+	        this.LeaseAnnualMax = source["LeaseAnnualMax"];
+	        this.LeaseNumMin = source["LeaseNumMin"];
+	        this.Types = source["Types"];
+	        this.Rarities = source["Rarities"];
+	        this.Exteriors = source["Exteriors"];
+	        this.IsStarred = source["IsStarred"];
+	        this.SortBy = source["SortBy"];
+	        this.SortDir = source["SortDir"];
+	        this.Page = source["Page"];
+	        this.PageSize = source["PageSize"];
+	    }
+	}
+	export class GoodsPriceQueryResult {
+	    Items: model.GoodsPrice[];
+	    Total: number;
+
+	    static createFrom(source: any = {}) {
+	        return new GoodsPriceQueryResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Items = this.convertValues(source["Items"], model.GoodsPrice);
+	        this.Total = source["Total"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace platform {
 	
+	export class DepositRange {
+	    MinFen: number;
+	    MaxFen: number;
+	    StepFen: number;
+	    OriginFen: number;
+
+	    static createFrom(source: any = {}) {
+	        return new DepositRange(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.MinFen = source["MinFen"];
+	        this.MaxFen = source["MaxFen"];
+	        this.StepFen = source["StepFen"];
+	        this.OriginFen = source["OriginFen"];
+	    }
+	}
 	export class PriceInfo {
 	    marketHashName: string;
 	    buffPrice: number;
