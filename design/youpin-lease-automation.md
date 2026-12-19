@@ -17,20 +17,22 @@
 
 应用退出后停止调度。重启先回查未决动作，再对启用的账号按当前模式运行一轮，真实托管可能提交操作。普通账号同步不触发租赁写入。当前不做自动出售、修改售价、自动下架、续租或修改已生效合同。
 
-## 2. 从 Steamauto 到 Go 适配器
+## 2. 从 cs2-uuyp-sdk 到 Go 适配器
 
-参考 GitHub [Steamauto 插件](https://github.com/Steamauto/Steamauto/blob/ce4fb1f5c4b8af0caeda9d8b6357046cee208827/plugins/UUAutoLeaseItem.py) 与 [悠悠客户端](https://github.com/Steamauto/Steamauto/blob/ce4fb1f5c4b8af0caeda9d8b6357046cee208827/uuyoupinapi/__init__.py)。
+悠悠有品接口契约、设备会话和公共请求头由 [CsJsss/cs2-uuyp-sdk](https://github.com/CsJsss/cs2-uuyp-sdk) 维护（仓库内为 `third_party/cs2-uuyp-sdk` 子模块），接口目录见 SDK 的 [docs/API.md](../third_party/cs2-uuyp-sdk/docs/API.md)。
 
-| 数据或动作 | 参考入口 | CS2Ledger 处理 |
+| 数据或动作 | SDK 操作 | CS2Ledger 处理 |
 | --- | --- | --- |
-| 自有库存 | get_inventory(refresh=True)、auto_lease | 逐件确认可出租、无占用、无在售冲突，按资产上架 |
-| 已出租订单 | get_leased_out_list | 读取有效订单和预计到期时间，排除归还、买断等终态 |
-| 可开启转租 | get_zero_cd_list → sublet/canEnable/list | 独立全量分页按 orderId 匹配，不用本地倒计时推定资格 |
-| 开启转租 | enable_zero_cd → order/sublet/open | 只提交已授权的订单，回查开通状态，等待真实挂单 |
-| 在架租品 | get_uu_leased_inventory | lease、zeroCDLease 与即将到期 0CD 列表分别翻页；按商品 ID 合并并标记临期来源 |
-| 租赁行情 | get_market_lease_price | 按平台同款市场查询，区分短租和长租 |
-| 普通上架 | put_items_on_lease_shelf | 使用库存资产标识，回读新商品 ID |
-| 调价 | pre_change_lease_price_post → change_leased_price | 用商品 ID 预检并提交，逐件确认结果 |
+| 自有库存 | `listInventory` | 逐件确认可出租、无占用、无在售冲突，按资产上架 |
+| 已出租订单 | `listLeasedOut` | 读取有效订单、状态、日租金和预计到期时间，排除归还、买断等终态 |
+| 可开启转租 | `listSubletCandidates` | 独立全量分页按 orderId 匹配，不用本地倒计时推定资格 |
+| 开启转租 | `enableSublet` | 只提交已授权的订单，回查开通状态，等待真实挂单 |
+| 在架租品 | `listListings`、`listZeroCDListings`、`listZeroCDSoonDue` | 普通、0CD 与即将到期 0CD 列表分别翻页；按商品 ID 合并并标记临期来源 |
+| 租赁行情 | `listLeaseQuotes` | 按平台同款市场查询，区分短租和长租 |
+| 普通上架 | `publishLease` | 使用库存资产标识，回读新商品 ID |
+| 调价 | `getRepriceInfo` → `changeLeasePrice` | 用商品 ID 预检并提交，逐件确认结果 |
+| 0CD 配置 | `getInventoryExtendInfo`、`getRepriceInfo` | 上架或调价时提交动态 0CD 配置并回查开关与系数；自定义固定价跳过并暂停托管 |
+| 催发货 | `checkLeaseButton` → `urgeLeaseReturn` | 仅对转租待发货订单手动或自动提交，成功后记录催发货时间 |
 
 **订单和挂单分别回查。** 开启转租时发送 `pricingMinPercent=95`，实际价格由平台决定。本地建议价和底价无法作为开通时的绝对租金保证。开通按租出订单的 `enabledSubletStatus` 回查，挂单的 0CD 配置另看 `zeroCDRentSwitch`。
 

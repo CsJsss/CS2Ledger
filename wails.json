@@ -7,7 +7,7 @@
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "info": {
-    "productVersion": "0.2.0"
+    "productVersion": "0.2.1"
   },
   "author": {
     "name": "CsJsss",
