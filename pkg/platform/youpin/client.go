@@ -12,8 +12,8 @@ import (
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
 	"github.com/CsJsss/CS2Ledger/pkg/platform/httpclient"
 	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
-	uuyp "github.com/CsJsss/cs2-uuyp-sdk"
 	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
+	uuyp "github.com/CsJsss/cs2-uuyp-sdk/sdk"
 )
 
 const (
