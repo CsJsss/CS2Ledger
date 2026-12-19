@@ -74,6 +74,8 @@ export function SaveLeasePolicy(arg1:model.LeasePolicy):Promise<void>;
 
 export function SaveLeaseSettings(arg1:model.LeasePolicy,arg2:Array<string>,arg3:Array<string>,arg4:Array<string>,arg5:Array<model.LeasePolicy>):Promise<void>;
 
+export function SetAccountAutoSync(arg1:number,arg2:boolean):Promise<void>;
+
 export function SetLeasePaused(arg1:number,arg2:string,arg3:string,arg4:boolean):Promise<void>;
 
 export function SimulateLeaseOnce(arg1:number):Promise<leaseauto.LeasePreview>;

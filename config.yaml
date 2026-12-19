@@ -12,3 +12,4 @@ log:
 
 price_source: buff          # buff | youpin | steam
 price_cache_ttl_min: 30     # 5-1440
+auto_sync_interval_min: 30

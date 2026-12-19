@@ -594,6 +594,7 @@ export namespace main {
 	    }
 	}
 	export class UserSettings {
+	    autoSyncIntervalMin: number;
 	    priceSource: string;
 	    priceCacheTtl: number;
 	
@@ -603,6 +604,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoSyncIntervalMin = source["autoSyncIntervalMin"];
 	        this.priceSource = source["priceSource"];
 	        this.priceCacheTtl = source["priceCacheTtl"];
 	    }
@@ -628,6 +630,7 @@ export namespace model {
 	    purchaseBalance: number;
 	    remark: string;
 	    status: string;
+	    autoSync: boolean;
 	    lastSyncAt?: number;
 	    billLastSyncAt?: number;
 	
@@ -649,6 +652,7 @@ export namespace model {
 	        this.purchaseBalance = source["purchaseBalance"];
 	        this.remark = source["remark"];
 	        this.status = source["status"];
+	        this.autoSync = source["autoSync"];
 	        this.lastSyncAt = source["lastSyncAt"];
 	        this.billLastSyncAt = source["billLastSyncAt"];
 	    }

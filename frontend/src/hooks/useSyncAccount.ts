@@ -1,19 +1,40 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { SyncAccount } from '../lib/wails';
+
+const syncedQueries = new Set([
+  'accounts',
+  'dashboard',
+  'inventory',
+  'itemDetail',
+  'dailyBuys',
+  'dailySells',
+  'completedTrades',
+  'completedTradesSummary',
+  'unmatchedSells',
+  'pnlSummary',
+  'monthlyBreakdown',
+  'billRecords',
+  'billChartData',
+  'rentalHistory',
+]);
+
+function refreshAccountData(client: QueryClient) {
+  void client.invalidateQueries({
+    predicate: ({ queryKey }) => syncedQueries.has(String(queryKey[0])),
+  });
+}
+
+export function useAutoSyncEvents() {
+  const client = useQueryClient();
+  useEffect(() => EventsOn('account-auto-sync', () => refreshAccountData(client)), [client]);
+}
 
 export function useSyncAccount() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (params: { accountId: number }) => SyncAccount(params.accountId),
-    onSuccess: (result) => {
-      if (result.NewTrades > 0) {
-        void queryClient.invalidateQueries({ queryKey: ['completedTrades'] });
-        void queryClient.invalidateQueries({ queryKey: ['completedTradesSummary'] });
-        void queryClient.invalidateQueries({ queryKey: ['pnlSummary'] });
-      }
-      void queryClient.invalidateQueries({ queryKey: ['inventory'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    },
+    onSuccess: () => refreshAccountData(queryClient),
   });
 }

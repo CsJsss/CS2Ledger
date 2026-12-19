@@ -1,3 +1,4 @@
+import { useAutoSyncEvents } from './hooks/useSyncAccount';
 import { Routes, Route, Navigate } from 'react-router';
 import AppLayout from './components/AppLayout';
 import DashboardPage from './pages/DashboardPage';
@@ -12,6 +13,7 @@ import RankingPage from './pages/RankingPage';
 import RentalPage from './pages/RentalPage';
 
 export default function App() {
+  useAutoSyncEvents();
   return (
     <Routes>
       <Route element={<AppLayout />}>
