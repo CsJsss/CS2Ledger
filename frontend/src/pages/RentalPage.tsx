@@ -13,6 +13,7 @@ import { rentSeries } from './rental/income';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
@@ -316,6 +317,10 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
   const billColumns = useBillColumns(accountMap);
   const [billSearch, setBillSearch] = useState('');
   const [billType, setBillType] = useState(0);
+  const [managedConfirmation, setManagedConfirmation] = useState<{
+    revision: number;
+    checked: boolean;
+  } | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [incomeRange, setIncomeRange] = useState('30d');
 
@@ -431,6 +436,10 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
   const mode =
     policy?.mode === 'simulation' || policy?.mode === 'managed' ? policy.mode : 'preview';
   const run = RUN_MODES[mode];
+  const canRun = !!selectedAccountId && policiesReady && !!policy?.enabled && !pendingMode;
+  const canConfirm =
+    canRun && mode === 'managed' && managedConfirmation?.revision === policy?.revision;
+
   const simulated =
     preview?.Actions?.filter((a) => a.status === 'simulated' && a.operation !== 'simulation_round')
       .length ?? 0;
@@ -471,8 +480,14 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
         </Button>
         <Button
           variant="contained"
-          disabled={!selectedAccountId || !policiesReady || !policy?.enabled || !!pendingMode}
-          onClick={() => startRun(mode)}
+          disabled={!canRun}
+          onClick={() => {
+            if (mode === 'managed' && policy) {
+              setManagedConfirmation({ revision: policy.revision, checked: false });
+              return;
+            }
+            startRun(mode);
+          }}
         >
           {pendingMode ? RUN_MODES[pendingMode].pending : run.label}
         </Button>
@@ -743,7 +758,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                     ? '账单同步至 ' + msOrDash(income.LastBillSyncAt)
                     : '尚无账单同步记录'}
               </Typography>
-              <Accordion disableGutters sx={{ mb: 1 }}>
+              <Accordion defaultExpanded disableGutters sx={{ mb: 1 }}>
                 <AccordionSummary
                   id="lease-income-chart-header"
                   aria-controls="lease-income-chart-content"
@@ -767,7 +782,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                   )}
                 </AccordionDetails>
               </Accordion>
-              <Accordion disableGutters sx={{ mb: 1 }}>
+              <Accordion defaultExpanded disableGutters sx={{ mb: 1 }}>
                 <AccordionSummary
                   id="lease-income-bills-header"
                   aria-controls="lease-income-bills-content"
@@ -815,6 +830,50 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
         </Box>
       )}
 
+      <Dialog
+        open={!!managedConfirmation}
+        onClose={() => setManagedConfirmation(null)}
+        aria-labelledby="managed-run-title"
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle id="managed-run-title">确认立即执行托管</DialogTitle>
+        <DialogContent>
+          <Typography>
+            账号「{accountMap.get(selectedAccountId) || selectedAccountId}」将立即执行一轮真实托管。
+          </Typography>
+          {managedConfirmation &&
+            (canConfirm ? (
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={managedConfirmation.checked}
+                    onChange={(_, checked) =>
+                      setManagedConfirmation({ ...managedConfirmation, checked })
+                    }
+                  />
+                }
+                label="我确认本次执行会向悠悠真实提交已授权的出租和转租操作"
+              />
+            ) : (
+              <Alert severity="warning">策略或运行状态已变化，请取消后重新检查。</Alert>
+            ))}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setManagedConfirmation(null)}>取消</Button>
+          <Button
+            variant="contained"
+            disabled={!canConfirm || !managedConfirmation?.checked}
+            onClick={() => {
+              if (!canConfirm || !managedConfirmation?.checked) return;
+              setManagedConfirmation(null);
+              startRun('managed');
+            }}
+          >
+            确认执行
+          </Button>
+        </DialogActions>
+      </Dialog>
       <LeasePolicyDialog
         accountId={selectedAccountId ?? 0}
         onSimulate={() => startRun('simulation')}
