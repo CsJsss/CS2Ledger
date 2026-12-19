@@ -40,7 +40,7 @@ Token-based（JWT Bearer）。用户在悠悠有品 App 中抓包获取 `Authori
 - **买入历史**：分页 POST，`orderStatus=340`（已完成），`paymentAmount` 单位为分
 - **卖出历史**：分页 POST，结构与买入相同
 - **余额和账单**：`GetBalance` 查询账户余额，`GetBillHistory` 拉取资金流水。租赁收益以同步到本地的账单为准。
-- **租赁接口**：悠悠有品通过 `LeaseReader` 读取库存、订单、转租资格、挂单和行情，通过 `LeaseWriter` 提交普通上架、挂单调价及订单开启转租。租售同挂调价与上架时开启 0CD 仍受限。转租调价可能关闭挂单的 0CD 配置，详见[平台实测记录](youpin-lease-gray-runbook.md)。
+- **租赁接口**：悠悠有品通过 `LeaseReader` 读取库存、订单、转租资格、普通/0CD/临期 0CD 挂单和行情，通过 `LeaseWriter` 提交普通上架、挂单调价及订单开启转租，通过可选 `LeaseUrger` 提交转租催发货。勾选 0CD 时上架与调价同步携带动态定价配置并回查；租售同挂调价仍受限。转租调价在未勾选 0CD 时可能关闭挂单的 0CD 配置，详见[平台实测记录](youpin-lease-gray-runbook.md)。
 
 ## C5 (openapi.c5game.com)
 

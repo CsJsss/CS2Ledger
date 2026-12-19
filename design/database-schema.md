@@ -89,8 +89,9 @@ name 上有唯一索引。
 | `lease_policies` | 范围、版本、模式、权限、价格、押金、租期和调度 | 账号、范围类型、范围 ID |
 | `lease_targets` | 资产、挂单或订单的观测状态，含自动上架标记、确认价格、暂停原因和下次检查时间 | 账号、对象类型、外部 ID |
 | `lease_actions` | 每轮动作、饰品名称、资产 ID、平台回执商品 ID、原值、目标、状态和原因 | 动作 ID，全局唯一。未决动作另按账号和资源、账号和非空资产 ID 分别去重 |
+| `lease_trend_points` | 每小时最近一次完整已租出快照：订单数、日租金/价值合计、匹配数与日租售比（千分比） | 账号、小时 |
 
-两个部分唯一索引均覆盖 `pending`、`sending`、`accepted`、`unknown`。三张表的创建、更新、软删除时间为 `DATETIME`，调度与业务时间使用 Unix 毫秒。预览快照保存在前端内存中，操作历史保存在数据库中。托管记录不参与账单收入汇总。
+两个部分唯一索引均覆盖 `pending`、`sending`、`accepted`、`unknown`。策略、目标和操作表的创建、更新、软删除时间为 `DATETIME`，调度与业务时间使用 Unix 毫秒。策略表的 `urge_interval_minutes` 与目标表的 `last_urge_at` 由 [009_lease_urge_automation.sql](../migrations/009_lease_urge_automation.sql) 添加，用于控制自动催发货间隔。预览快照保存在前端内存中，操作历史保存在数据库中。托管记录不参与账单收入汇总。趋势表见 [008_lease_trend.sql](../migrations/008_lease_trend.sql)。
 
 ### `schema_version` — 迁移版本
 

@@ -3,6 +3,8 @@ package leaseauto
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ type fakeWriter struct {
 	lastReq    platform.RepriceRequest
 	lastList   platform.ListRequest
 	lastSublet platform.SubletRequest
+	lastUrge   platform.UrgeDeliveryRequest
 }
 
 func (f *fakeWriter) Reprice(ctx context.Context, req platform.RepriceRequest) (platform.Receipt, error) {
@@ -39,6 +42,12 @@ func (f *fakeWriter) EnableSublet(ctx context.Context, req platform.SubletReques
 	return f.receipt, f.err
 }
 
+func (f *fakeWriter) UrgeDelivery(ctx context.Context, req platform.UrgeDeliveryRequest) (platform.Receipt, error) {
+	f.calls++
+	f.lastUrge = req
+	return f.receipt, f.err
+}
+
 // fakeReader returns a fixed live state per Inspect call.
 type fakeReader struct {
 	state      platform.LiveState
@@ -47,6 +56,8 @@ type fakeReader struct {
 	orderSnap  platform.LeaseSnapshot
 	orderSnaps []platform.LeaseSnapshot
 	orderIdx   int
+	zeroSwitch int64
+	zeroCoef   int64
 }
 
 func (f *fakeReader) Snapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
@@ -70,6 +81,14 @@ func (f *fakeReader) Inspect(ctx context.Context, ref platform.TargetRef) (platf
 		return st, nil
 	}
 	return f.state, nil
+}
+
+func (f *fakeReader) RepricePrecheckChannel(context.Context, string, platform.LeaseChannel) (*platform.RepriceTerms, error) {
+	coef := f.zeroCoef
+	if coef == 0 {
+		coef = 95
+	}
+	return &platform.RepriceTerms{ZeroCD: &platform.ZeroCDTerms{Switch: f.zeroSwitch, PricingType: 0, PricingMinPercent: coef, HasPricingType: true, HasMinCoefficient: true}}, nil
 }
 
 type execEnv struct {
@@ -166,6 +185,144 @@ func TestExecute_RepriceFlow(t *testing.T) {
 	targets, _ := e.orm.FindLeaseTargetsByAccount(e.acc.ID)
 	if len(targets) != 1 || targets[0].LastConfirmedPrice != 100 || targets[0].FirstConfirmedPrice != 100 {
 		t.Fatalf("expected confirmed prices on target, got %+v", targets)
+	}
+}
+
+func TestExecute_RepriceZeroCDMustBeConfirmed(t *testing.T) {
+	e := newExecEnv(t)
+	e.writer.receipt = platform.Receipt{Status: platform.ReceiptAccepted, Items: []platform.ItemResult{
+		{ResourceKey: "c-1", Status: platform.ReceiptAccepted},
+	}}
+	e.reader.states = []platform.LiveState{
+		{Found: true, Kind: "listing", CommodityID: "c-1", ShortDailyRent: 106, SourceComplete: true},
+		{Found: true, Kind: "listing", CommodityID: "c-1", ShortDailyRent: 100, SourceComplete: true},
+	}
+	pol := managedPolicy(e.acc)
+	_ = e.orm.CreateLeasePolicy(pol)
+	_ = e.orm.UpsertLeaseTarget(&model.LeaseTarget{AccountID: e.acc.ID, Kind: "listing", ExternalID: "c-1"})
+	entry := repriceEntry("c-1")
+	entry.EnableZeroCD = true
+
+	actions, err := e.exec.Execute(context.Background(), e.acc.ID, "run-1",
+		[]PlanEntry{entry}, []model.LeasePolicy{*pol}, 5)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if e.writer.lastReq.ZeroCD == nil || e.writer.lastReq.ZeroCD.PricingMinPercent != 95 {
+		t.Fatalf("expected inline 0CD config, got %+v", e.writer.lastReq.ZeroCD)
+	}
+	if len(actions) != 1 || actions[0].Status != "unknown" || actions[0].Reason == "" {
+		t.Fatalf("unconfirmed 0CD must stay unknown, got %+v", actions)
+	}
+}
+
+func TestExecute_RepriceZeroCDCoefficientVerified(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		submitted  int64
+		platform   int64
+		wantStatus string
+	}{
+		{"preserved 90", 90, 90, "confirmed"},
+		{"changed coefficient", 95, 90, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newExecEnv(t)
+			e.reader.zeroSwitch = 1
+			e.reader.zeroCoef = tc.platform
+			e.writer.receipt = platform.Receipt{
+				Status: platform.ReceiptAccepted,
+				Items:  []platform.ItemResult{{ResourceKey: "c-1", Status: platform.ReceiptAccepted}},
+				ZeroCD: &platform.ListZeroCDConfig{PricingType: 0, PricingMinPercent: tc.submitted},
+			}
+			e.reader.states = []platform.LiveState{
+				{Found: true, Kind: "listing", CommodityID: "c-1", ShortDailyRent: 106, SourceComplete: true},
+				{Found: true, Kind: "listing", CommodityID: "c-1", ShortDailyRent: 100, SourceComplete: true},
+			}
+			pol := managedPolicy(e.acc)
+			_ = e.orm.CreateLeasePolicy(pol)
+			_ = e.orm.UpsertLeaseTarget(&model.LeaseTarget{AccountID: e.acc.ID, Kind: "listing", ExternalID: "c-1"})
+			entry := repriceEntry("c-1")
+			entry.EnableZeroCD = true
+
+			actions, err := e.exec.Execute(context.Background(), e.acc.ID, "run-1", []PlanEntry{entry}, []model.LeasePolicy{*pol}, 5)
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if len(actions) != 1 || actions[0].Status != tc.wantStatus {
+				t.Fatalf("want %s, got %+v", tc.wantStatus, actions)
+			}
+			if !strings.Contains(actions[0].DesiredJSON, `"zeroCDMinCoefficient":`+strconv.FormatInt(tc.submitted, 10)) {
+				t.Fatalf("desired JSON must persist submitted coefficient: %s", actions[0].DesiredJSON)
+			}
+		})
+	}
+}
+
+func TestExecute_RepriceCustomZeroCDPaused(t *testing.T) {
+	e := newExecEnv(t)
+	e.writer.receipt = platform.Receipt{
+		Status: platform.ReceiptRejected,
+		Items: []platform.ItemResult{{
+			ResourceKey: "c-1", Status: platform.ReceiptRejected, Reason: platform.ZeroCDCustomPricingReason,
+		}},
+	}
+	e.reader.states = []platform.LiveState{
+		{Found: true, Kind: "listing", CommodityID: "c-1", ShortDailyRent: 106, SourceComplete: true},
+	}
+	pol := managedPolicy(e.acc)
+	_ = e.orm.CreateLeasePolicy(pol)
+	_ = e.orm.UpsertLeaseTarget(&model.LeaseTarget{AccountID: e.acc.ID, Kind: "listing", ExternalID: "c-1"})
+	entry := repriceEntry("c-1")
+	entry.EnableZeroCD = true
+
+	actions, err := e.exec.Execute(context.Background(), e.acc.ID, "run-1", []PlanEntry{entry}, []model.LeasePolicy{*pol}, 5)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if len(actions) != 1 || actions[0].Status != "rejected" || actions[0].Reason != platform.ZeroCDCustomPricingReason {
+		t.Fatalf("custom 0CD listing must be skipped, got %+v", actions)
+	}
+	targets, err := e.orm.FindLeaseTargetsByAccount(e.acc.ID)
+	if err != nil {
+		t.Fatalf("targets: %v", err)
+	}
+	found := false
+	for _, tgt := range targets {
+		if tgt.Kind == "listing" && tgt.ExternalID == "c-1" {
+			found = true
+			if tgt.PausedReason != platform.ZeroCDCustomPricingReason {
+				t.Fatalf("custom 0CD target must be paused automatically, got %q", tgt.PausedReason)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("listing target missing")
+	}
+}
+
+func TestExecute_UrgeDelivery(t *testing.T) {
+	e := newExecEnv(t)
+	e.reader.orderSnap = platform.LeaseSnapshot{
+		Complete:  map[platform.LeaseSource]bool{platform.LeaseSourceLeasedOut: true},
+		LeasedOut: []platform.LeaseOrder{{OrderID: "o-1", SubletPendingDelivery: true}},
+	}
+	e.writer.receipt = platform.Receipt{Status: platform.ReceiptAccepted, Items: []platform.ItemResult{{ResourceKey: "o-1", Status: platform.ReceiptAccepted}}}
+	pol := managedPolicy(e.acc)
+	_ = e.orm.CreateLeasePolicy(pol)
+	_ = e.orm.UpsertLeaseTarget(&model.LeaseTarget{AccountID: e.acc.ID, Kind: "order", ExternalID: "o-1"})
+	entry := PlanEntry{Kind: "order", ExternalID: "o-1", Action: "urge_delivery", DeliveryState: "sublet_pending"}
+
+	actions, err := e.exec.Execute(context.Background(), e.acc.ID, "run-1", []PlanEntry{entry}, []model.LeasePolicy{*pol}, 5)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if len(actions) != 1 || actions[0].Status != "confirmed" || actions[0].Operation != "urge_delivery" || e.writer.calls != 1 || e.writer.lastUrge.OrderID != "o-1" {
+		t.Fatalf("unexpected urge action: actions=%+v calls=%d req=%+v", actions, e.writer.calls, e.writer.lastUrge)
+	}
+	targets, _ := e.orm.FindLeaseTargetsByAccount(e.acc.ID)
+	if len(targets) != 1 || targets[0].LastUrgeAt != e.now {
+		t.Fatalf("last urge time not recorded: %+v", targets)
 	}
 }
 

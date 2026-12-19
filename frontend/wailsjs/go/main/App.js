@@ -54,6 +54,10 @@ export function GetItemDetail(arg1, arg2) {
   return window['go']['main']['App']['GetItemDetail'](arg1, arg2);
 }
 
+export function GetLeaseActiveAnalysis(arg1) {
+  return window['go']['main']['App']['GetLeaseActiveAnalysis'](arg1);
+}
+
 export function GetLeaseIncome(arg1, arg2, arg3) {
   return window['go']['main']['App']['GetLeaseIncome'](arg1, arg2, arg3);
 }
@@ -96,6 +100,10 @@ export function ListLeaseAssets(arg1) {
 
 export function ListLeasePolicies(arg1) {
   return window['go']['main']['App']['ListLeasePolicies'](arg1);
+}
+
+export function ListLeaseTrend(arg1) {
+  return window['go']['main']['App']['ListLeaseTrend'](arg1);
 }
 
 export function PreviewLeasePlan(arg1) {
@@ -156,4 +164,8 @@ export function UpdateAccountInfo(arg1, arg2, arg3) {
 
 export function UpdateSettings(arg1) {
   return window['go']['main']['App']['UpdateSettings'](arg1);
+}
+
+export function UrgeLeaseDelivery(arg1, arg2) {
+  return window['go']['main']['App']['UrgeLeaseDelivery'](arg1, arg2);
 }

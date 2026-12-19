@@ -440,7 +440,7 @@ func parseYoupin[T any](body []byte) (T, error) {
 // checkAPIError checks for known YouPin error codes in the response.
 func (c *Client) checkAPIError(path string, body []byte) error {
 	code, ok := uuyp.ResponseCode(body)
-	if !ok || code == 0 || code == 9004001 {
+	if !ok || code == 0 || code == apiCodeEmptyList {
 		return nil
 	}
 	err := uuyp.CheckCode(code)

@@ -23,6 +23,7 @@ const (
 	LeaseSourceLeasedOut LeaseSource = "leased_out"
 	LeaseSourceSublet    LeaseSource = "sublet"   // 可开启转租订单
 	LeaseSourceListings  LeaseSource = "listings" // lease + zero_cd 两渠道整体
+	LeaseSourceSoonDue   LeaseSource = "soon_due" // 可选 0CD 临期列表
 )
 
 // Normalized lease category identifiers. LeaseCategory only accepts known
@@ -74,15 +75,27 @@ type LeaseInventoryItem struct {
 // LeaseOrder is an active leased-out order (lease/out/list orderDataList);
 // terminal states are excluded by the adapter.
 type LeaseOrder struct {
-	PendingDelivery bool
-	ReferencePrice  int64 // 分，缺失为 0
-	OrderID         string
-	AssetID         string
-	TemplateID      string
-	ItemName        string
-	SubletEnabled   *bool  // nil 表示平台未明确返回
-	Category        string // knife | gloves | agent | rifle | unknown
-	ExpiresAt       int64  // unix ms, 0 = 未知
+	DailyRentFen          *int64
+	SubletPendingDelivery bool
+	PendingDelivery       bool
+	ReferencePrice        int64 // 分，缺失为 0
+	OrderID               string
+	AssetID               string
+	TemplateID            string
+	ItemName              string
+	OrderStatus           string // 平台订单状态文案，例如 租赁中/白玩中/归还中
+	SubletEnabled         *bool  // 0CD 转租开关；nil 表示平台未明确返回
+	Category              string // knife | gloves | agent | rifle | unknown
+	ExpiresAt             int64  // unix ms, 0 = 未知
+}
+
+// LeaseOrderSummary is the platform-provided aggregate over the leased-out
+// order query (order/lease/out/list statisticsDataDesc). It covers the whole
+// query, not just the returned page.
+type LeaseOrderSummary struct {
+	Orders   int   // 件数
+	RentFen  int64 // 总租金，分/天
+	ValueFen int64 // 价值，分
 }
 
 // SubletCandidate is an order that can enable zero-CD sublet
@@ -99,6 +112,7 @@ type SubletCandidate struct {
 // LeaseListing is one on-shelf leased commodity from the lease or zeroCDLease
 // channel.
 type LeaseListing struct {
+	SoonDue                 bool
 	FreeRent                bool // 免费租 tag（联调确认字段名）；命中时平台封顶租金
 	MissingShortRent        bool
 	MissingDeposit          bool
@@ -134,6 +148,7 @@ type LeaseSnapshot struct {
 	CollectedAt      int64 // unix ms
 	Inventory        []LeaseInventoryItem
 	LeasedOut        []LeaseOrder
+	LeasedOutSummary *LeaseOrderSummary
 	SubletCandidates []SubletCandidate
 	Listings         []LeaseListing
 	Complete         map[LeaseSource]bool
@@ -168,6 +183,7 @@ type TargetRef struct {
 
 // LiveState is the result of a targeted re-query.
 type LiveState struct {
+	SoonDue          bool
 	Inventory        *LeaseInventoryItem
 	Deposit, MaxDays int64
 	CanSell          bool
@@ -206,12 +222,26 @@ type ItemResult struct {
 type Receipt struct {
 	Status ReceiptStatus
 	Items  []ItemResult
+	// ZeroCD carries the effective 0CD pricing config submitted with an
+	// accepted listing/reprice so the executor can verify read-back terms.
+	ZeroCD *ListZeroCDConfig
 }
 
-// ZeroCDTerms is the listing's zero-CD switch read back from the reprice
-// precheck (zeroCDRentConfigMap). Switch must be 1 for any zero-CD write.
+// ZeroCDCustomPricingReason tells the executor that a listing uses
+// user-fixed custom 0CD short/long rents and must not be auto-repriced.
+const ZeroCDCustomPricingReason = "挂单 0CD 使用自定义短长租价，按用户固定价格不自动调价"
+
+// ZeroCDTerms is the listing's zero-CD configuration read back from the
+// reprice precheck (zeroCDRentConfigMap). Switch must be 1 for any zero-CD
+// write; PricingType/MinCoefficient preserve the account's existing dynamic
+// pricing configuration. Custom short/long pricing (PricingType=1) is
+// user-fixed and is skipped by automation.
 type ZeroCDTerms struct {
-	Switch int64 // zeroCDRentSwitch: 1=开启 0=关闭
+	Switch            int64 // zeroCDRentSwitch: 1=开启 0=关闭
+	PricingType       int64 // pricingType: 0=市场动态定价，1=自定义短长租价
+	PricingMinPercent int64 // marketDynamicPricingMinCoefficient, e.g. 90 or 95
+	HasPricingType    bool  // whether pricingType was present and parseable
+	HasMinCoefficient bool  // whether marketDynamicPricingMinCoefficient was present and parseable
 }
 
 // RepriceTerms are the preserved (non-rent) terms read back by the precheck.
@@ -230,6 +260,7 @@ type RepriceTerms struct {
 // RepriceRequest changes only the authorized daily-rent fields; Preserve
 // carries the original terms read back by the precheck.
 type RepriceRequest struct {
+	ZeroCD          *ListZeroCDConfig
 	BeforeSubmit    func() error // after the network precheck, immediately before PUT
 	StrictPreserve  bool         // compare optional sale and compensation terms, including nil
 	Channel         LeaseChannel // optional channel hint; zero-CD writes must be verified separately
@@ -240,7 +271,7 @@ type RepriceRequest struct {
 }
 
 // ListZeroCDConfig carries the zero-CD option for a new lease listing
-// (App「增值服务-0CD」). PricingType 0=自定义、1=市场动态定价（语义以平台为准）；
+// (App「增值服务-0CD」). PricingType 0=市场动态定价、1=自定义；
 // PricingMinPercent 仅在动态定价时有效。
 type ListZeroCDConfig struct {
 	PricingType       int64
@@ -272,6 +303,19 @@ type LeaseWriter interface {
 	Reprice(ctx context.Context, req RepriceRequest) (Receipt, error)
 	ListAsset(ctx context.Context, req ListRequest) (Receipt, error)
 	EnableSublet(ctx context.Context, req SubletRequest) (Receipt, error)
+}
+
+// UrgeDeliveryRequest asks the platform to remind the current renter to ship
+// a sublet order to the next renter. It is a manual, user-triggered write.
+type UrgeDeliveryRequest struct {
+	OrderID string
+}
+
+// LeaseUrger is the optional capability for urging a pending sublet
+// delivery. It is separate from LeaseWriter so guarded writers (such as gray
+// wrappers) do not inherit it unless explicitly allowed.
+type LeaseUrger interface {
+	UrgeDelivery(ctx context.Context, req UrgeDeliveryRequest) (Receipt, error)
 }
 
 // LeaseReader is an optional capability interface implemented by platform

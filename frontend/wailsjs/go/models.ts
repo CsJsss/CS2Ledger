@@ -364,6 +364,73 @@ export namespace leaseauto {
 	        this.NetFen = source["NetFen"];
 	    }
 	}
+	export class LeaseActiveOrder {
+	    OrderID: string;
+	    AssetID: string;
+	    TemplateID: string;
+	    ItemName: string;
+	    Category: string;
+	    OrderStatus: string;
+	    SubletEnabled?: boolean;
+	    DailyRentFen?: number;
+	    ReferenceFen: number;
+	    ExpiresAt: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseActiveOrder(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.OrderID = source["OrderID"];
+	        this.AssetID = source["AssetID"];
+	        this.TemplateID = source["TemplateID"];
+	        this.ItemName = source["ItemName"];
+	        this.Category = source["Category"];
+	        this.OrderStatus = source["OrderStatus"];
+	        this.SubletEnabled = source["SubletEnabled"];
+	        this.DailyRentFen = source["DailyRentFen"];
+	        this.ReferenceFen = source["ReferenceFen"];
+	        this.ExpiresAt = source["ExpiresAt"];
+	    }
+	}
+	export class LeaseActiveAnalysis {
+	    AccountID: number;
+	    CollectedAt: number;
+	    Orders: LeaseActiveOrder[];
+	    PendingExcluded: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseActiveAnalysis(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.AccountID = source["AccountID"];
+	        this.CollectedAt = source["CollectedAt"];
+	        this.Orders = this.convertValues(source["Orders"], LeaseActiveOrder);
+	        this.PendingExcluded = source["PendingExcluded"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class LeaseIncome {
 	    RentFen: number;
 	    RenewalFen: number;
@@ -407,6 +474,7 @@ export namespace leaseauto {
 		}
 	}
 	export class PlanEntry {
+	    EnableZeroCD: boolean;
 	    DeliveryState: string;
 	    ReferenceFen: number;
 	    RentFloorFen: number;
@@ -446,6 +514,7 @@ export namespace leaseauto {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.EnableZeroCD = source["EnableZeroCD"];
 	        this.DeliveryState = source["DeliveryState"];
 	        this.ReferenceFen = source["ReferenceFen"];
 	        this.RentFloorFen = source["RentFloorFen"];
@@ -1357,6 +1426,7 @@ export namespace model {
 	    cycleMinutes: number;
 	    timezone: string;
 	    roundCap: number;
+	    urgeIntervalMinutes: number;
 
 	    static createFrom(source: any = {}) {
 	        return new LeasePolicy(source);
@@ -1396,6 +1466,7 @@ export namespace model {
 	        this.cycleMinutes = source["cycleMinutes"];
 	        this.timezone = source["timezone"];
 	        this.roundCap = source["roundCap"];
+	        this.urgeIntervalMinutes = source["urgeIntervalMinutes"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1447,6 +1518,7 @@ export namespace model {
 	    autoListed: boolean;
 	    pausedReason: string;
 	    nextCheckAt: number;
+	    lastUrgeAt: number;
 
 	    static createFrom(source: any = {}) {
 	        return new LeaseTarget(source);
@@ -1481,6 +1553,7 @@ export namespace model {
 	        this.autoListed = source["autoListed"];
 	        this.pausedReason = source["pausedReason"];
 	        this.nextCheckAt = source["nextCheckAt"];
+	        this.lastUrgeAt = source["lastUrgeAt"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1500,6 +1573,36 @@ export namespace model {
 		    }
 		    return a;
 		}
+	}
+	export class LeaseTrendPoint {
+	    AccountID: number;
+	    Hour: number;
+	    CollectedAt: number;
+	    Orders: number;
+	    RentCount: number;
+	    ValueCount: number;
+	    MatchedCount: number;
+	    RentFen: number;
+	    ValueFen: number;
+	    Permille?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseTrendPoint(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.AccountID = source["AccountID"];
+	        this.Hour = source["Hour"];
+	        this.CollectedAt = source["CollectedAt"];
+	        this.Orders = source["Orders"];
+	        this.RentCount = source["RentCount"];
+	        this.ValueCount = source["ValueCount"];
+	        this.MatchedCount = source["MatchedCount"];
+	        this.RentFen = source["RentFen"];
+	        this.ValueFen = source["ValueFen"];
+	        this.Permille = source["Permille"];
+	    }
 	}
 	export class RentalRecord {
 	    ID: number;

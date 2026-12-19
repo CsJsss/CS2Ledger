@@ -134,6 +134,15 @@ func (o *ormImpl) QueryGoodsPrices(f GoodsPriceFilter) (*GoodsPriceQueryResult, 
 	return &GoodsPriceQueryResult{Items: items, Total: total}, nil
 }
 
+func (o *ormImpl) FindGoodsPricesByYyypIDs(ids []int) ([]model.GoodsPrice, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var items []model.GoodsPrice
+	err := o.db.Where("yyyp_id IN ?", ids).Find(&items).Error
+	return items, err
+}
+
 func (o *ormImpl) FindStarredGoodsPrices() ([]model.GoodsPrice, error) {
 	var items []model.GoodsPrice
 	err := o.db.Where("is_starred = 1").Find(&items).Error

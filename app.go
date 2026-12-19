@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	stdsync "sync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -354,6 +356,11 @@ func (a *App) GetLeaseIncome(accountID uint, fromMs, toMs int64) (*leaseauto.Lea
 	return a.lease.GetLeaseIncome(accountID, fromMs, toMs)
 }
 
+// GetLeaseActiveAnalysis returns the account's current leased-out snapshot analysis.
+func (a *App) GetLeaseActiveAnalysis(accountID uint) (*leaseauto.LeaseActiveAnalysis, error) {
+	return a.lease.GetLeaseActiveAnalysis(a.ctx, accountID)
+}
+
 // ListLeasePolicies lists the account's lease automation policies.
 func (a *App) ListLeasePolicies(accountID uint) ([]model.LeasePolicy, error) {
 	return a.lease.ListLeasePolicies(accountID)
@@ -393,7 +400,25 @@ func (a *App) SimulateLeaseOnce(accountID uint) (*leaseauto.LeasePreview, error)
 	return a.lease.SimulateLeaseOnce(a.ctx, accountID)
 }
 
-// ListLeaseAssets exposes only asset IDs and display names for the picker.
+func leaseAssetDisplayName(item model.InventoryItem) string {
+	name := strings.TrimSpace(item.ItemName)
+	if name == "" {
+		name = strings.TrimSpace(item.MarketHashName)
+	}
+	wear := make([]string, 0, 2)
+	if exterior := strings.TrimSpace(item.Exterior); exterior != "" && !strings.Contains(name, exterior) {
+		wear = append(wear, exterior)
+	}
+	if item.PaintWear > 0 {
+		wear = append(wear, strconv.FormatFloat(item.PaintWear, 'f', 8, 64))
+	}
+	if len(wear) == 0 {
+		return name
+	}
+	return name + "（" + strings.Join(wear, " ") + "）"
+}
+
+// ListLeaseAssets exposes asset IDs and display names (with wear) for the picker.
 func (a *App) ListLeaseAssets(accountID uint) (map[string]string, error) {
 	names := map[string]string{}
 	if accountID == 0 {
@@ -407,11 +432,15 @@ func (a *App) ListLeaseAssets(accountID uint) (map[string]string, error) {
 		if item.AccountID != accountID || item.AssetID == "" {
 			continue
 		}
-		name := item.ItemName
-		if name == "" {
-			name = item.MarketHashName
-		}
-		names[item.AssetID] = name
+		names[item.AssetID] = leaseAssetDisplayName(item)
 	}
 	return names, nil
+}
+
+func (a *App) ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error) {
+	return a.lease.ListLeaseTrend(accountID)
+}
+
+func (a *App) UrgeLeaseDelivery(accountID uint, orderID string) error {
+	return a.lease.UrgeLeaseDelivery(a.ctx, accountID, orderID)
 }

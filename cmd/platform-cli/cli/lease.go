@@ -204,15 +204,21 @@ func grayRepriceChannel(ctx context.Context, cmd *cobra.Command, reader platform
 	if !terms.IsCanLease || terms.CurrentShortFen != expectedFen || !platform.SameOptionalInt64(terms.CurrentLongFen, state.LongDailyRent) || terms.DepositFen != state.Deposit || terms.MaxDays != state.MaxDays || terms.CanSell != state.CanSell || terms.CompensationType == nil || (terms.CanSell && (terms.SellPriceFen == nil || *terms.SellPriceFen <= 0)) {
 		return fmt.Errorf("预检条款与挂单不一致或关键条款缺失，已停止")
 	}
-	if channel == platform.LeaseChannelZeroCD && (terms.ZeroCD == nil || terms.ZeroCD.Switch != 1) {
-		return fmt.Errorf("0CD 条款缺失或未开启，已停止")
+	var zeroCD *platform.ListZeroCDConfig
+	if channel == platform.LeaseChannelZeroCD {
+		if terms.ZeroCD == nil || terms.ZeroCD.Switch != 1 ||
+			!terms.ZeroCD.HasPricingType || !terms.ZeroCD.HasMinCoefficient ||
+			terms.ZeroCD.PricingType != 0 || terms.ZeroCD.PricingMinPercent <= 0 {
+			return fmt.Errorf("0CD 条款缺失、未开启或配置无法解析，已停止")
+		}
+		zeroCD = &platform.ListZeroCDConfig{PricingType: 0, PricingMinPercent: terms.ZeroCD.PricingMinPercent}
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "商品 %s，资产 %s，渠道 %s，当前 %d 分/天，目标 %d 分/天，押金 %d 分，最长 %d 天，出售 %v，赔付 %d\n", commodityID, state.AssetID, channel, expectedFen, newFen, terms.DepositFen, terms.MaxDays, terms.CanSell, *terms.CompensationType)
 	if !execute {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "只读预检完成。确认平台挂单和条款后，加 --execute --confirm <商品ID> 才会提交一次。")
 		return nil
 	}
-	receipt, err := writer.Reprice(ctx, platform.RepriceRequest{CommodityID: commodityID, Channel: channel, DesiredShortFen: newFen, Preserve: *terms, StrictPreserve: true,
+	receipt, err := writer.Reprice(ctx, platform.RepriceRequest{ZeroCD: zeroCD, CommodityID: commodityID, Channel: channel, DesiredShortFen: newFen, Preserve: *terms, StrictPreserve: true,
 		BeforeSubmit: func() error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -245,7 +251,7 @@ func grayRepriceChannel(ctx context.Context, cmd *cobra.Command, reader platform
 			zeroCDReason := ""
 			if channel == platform.LeaseChannelZeroCD && zeroProbe != nil {
 				raw, perr := zeroProbe(ctx, commodityID)
-				zeroCDOK, zeroCDReason = zeroCDReadbackDecision(true, raw)
+				zeroCDOK, zeroCDReason = zeroCDReadbackDecision(true, raw, zeroCD.PricingMinPercent)
 				if perr != nil {
 					zeroCDOK, zeroCDReason = false, perr.Error()
 				}

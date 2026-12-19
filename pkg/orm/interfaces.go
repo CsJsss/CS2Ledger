@@ -106,6 +106,7 @@ type GoodsPriceInterface interface {
 	UpsertGoodsPrice(*model.GoodsPrice) error
 	BulkUpsertGoodsPrices(items []model.GoodsPrice) error
 	QueryGoodsPrices(f GoodsPriceFilter) (*GoodsPriceQueryResult, error)
+	FindGoodsPricesByYyypIDs(ids []int) ([]model.GoodsPrice, error)
 	FindStarredGoodsPrices() ([]model.GoodsPrice, error)
 	SetStarred(goodID int, variantKey string, starred bool) error
 	InsertHistory(h *model.GoodsPriceHistory) error

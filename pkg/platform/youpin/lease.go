@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,14 +15,23 @@ import (
 	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
 )
 
-const (
-	leasePageCap = 500 // 分页保护：超过即判定不完整
-)
-
 // errCredential wraps credential-level failures (session expired / risk
 // control) that must abort the whole snapshot rather than mark one source
 // incomplete.
 var errCredential = errors.New("youpin credential failure")
+
+// optionalListingSourceError marks failure of the optional soon-due feed:
+// main listings stay usable, but callers must not treat missing objects as
+// definitively absent.
+type optionalListingSourceError struct{ err error }
+
+func (e *optionalListingSourceError) Error() string { return e.err.Error() }
+func (e *optionalListingSourceError) Unwrap() error { return e.err }
+
+func isOptionalListingSourceError(err error) bool {
+	var target *optionalListingSourceError
+	return errors.As(err, &target)
+}
 
 // flexID unmarshals an id field that may be a JSON number or string,
 // preserving the original text form (ids can exceed JS safe-integer range).
@@ -123,15 +133,18 @@ type leaseInventoryItem struct {
 }
 
 type leaseOrderListData struct {
-	OrderDataList []leaseOrderItem `json:"orderDataList"`
-	PageIndex     json.Number      `json:"pageIndex"`
+	StatisticsDataDesc string           `json:"statisticsDataDesc"`
+	OrderDataList      []leaseOrderItem `json:"orderDataList"`
+	PageIndex          json.Number      `json:"pageIndex"`
 }
 
 type orderCommodityInfo struct {
-	Name           string     `json:"name"`
-	SteamAssetID   flexID     `json:"steamAssetId"`
-	TemplateID     flexID     `json:"templateId"`
-	ReferencePrice flexNumber `json:"referencePrice"`
+	ShortLeasePrice flexNumber `json:"shortLeasePrice"` // 分/天（抓包为整数分）
+	LongLeasePrice  flexNumber `json:"longLeasePrice"`  // 分/天
+	Name            string     `json:"name"`
+	SteamAssetID    flexID     `json:"steamAssetId"`
+	TemplateID      flexID     `json:"templateId"`
+	ReferencePrice  flexNumber `json:"referencePrice"`
 }
 
 func (info orderCommodityInfo) referenceFen() int64 {
@@ -140,15 +153,112 @@ func (info orderCommodityInfo) referenceFen() int64 {
 }
 
 type leaseOrderItem struct {
-	CommodityInfo       orderCommodityInfo `json:"commodityInfo"`
-	OrderID             flexID             `json:"orderId"`
-	Status              string             `json:"status"`
-	EndTime             flexNumber         `json:"endTime"`
-	SteamAssetID        flexID             `json:"steamAssetId"`
-	SubletEnabled       *flag              `json:"subletEnabled"`
-	EnabledSubletStatus *int64             `json:"enabledSubletStatus"`
-	TemplateID          flexID             `json:"templateId"`
-	ItemName            string             `json:"itemName"`
+	OrderStatus          flexNumber         `json:"orderStatus"`
+	OrderSubStatus       flexNumber         `json:"orderSubStatus"`
+	OrderSubStatusName   string             `json:"orderSubStatusName"`
+	OrderStatusDesc      string             `json:"orderStatusDesc"`
+	LeaseDaysDesc        string             `json:"leaseDaysDesc"`
+	LeaseAmountDesc      string             `json:"leaseAmountDesc"`
+	LeaseExpireTimestamp flexNumber         `json:"leaseExpireTimestamp"`
+	CommodityInfo        orderCommodityInfo `json:"commodityInfo"`
+	OrderID              flexID             `json:"orderId"`
+	Status               string             `json:"status"`
+	EndTime              flexNumber         `json:"endTime"`
+	SteamAssetID         flexID             `json:"steamAssetId"`
+	SubletEnabled        *flag              `json:"subletEnabled"`
+	EnabledSubletStatus  *int64             `json:"enabledSubletStatus"`
+	TemplateID           flexID             `json:"templateId"`
+	ItemName             string             `json:"itemName"`
+}
+
+func (it leaseOrderItem) statusText() string {
+	if status := strings.TrimSpace(it.OrderStatusDesc); status != "" {
+		return status
+	}
+	if status := strings.TrimSpace(it.Status); status != "" {
+		return status
+	}
+	return strings.TrimSpace(it.OrderSubStatusName)
+}
+
+func parseFlexInt64(v flexNumber) (int64, bool) {
+	if v.text == "" {
+		return 0, false
+	}
+	if n, err := strconv.ParseInt(v.text, 10, 64); err == nil {
+		return n, true
+	}
+	// Accept integral decimal forms such as "90.0" from platform string fields.
+	f, err := strconv.ParseFloat(v.text, 64)
+	if err != nil || f < -9e15 || f > 9e15 || float64(int64(f)) != f {
+		return 0, false
+	}
+	return int64(f), true
+}
+
+func fenIntValue(v flexNumber) (int64, bool) {
+	n, ok := parseFlexInt64(v)
+	if !ok || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// dailyRentFen returns the order's contracted daily rent (leaseAmountDesc,
+// ¥/天). commodityInfo.shortLeasePrice is the item's current short-rent price
+// and can drift from the locked order amount after repricing, so it is only a
+// fallback.
+func (it leaseOrderItem) dailyRentFen() *int64 {
+	if desc := strings.TrimSpace(it.LeaseAmountDesc); desc != "" {
+		if v, err := yuanToFen(json.Number(stripCurrencyPrefix(desc))); err == nil && v >= 0 {
+			return &v
+		}
+	}
+	if v, ok := fenIntValue(it.CommodityInfo.ShortLeasePrice); ok {
+		return &v
+	}
+	return nil
+}
+
+var leaseStatisticsPattern = regexp.MustCompile(`件数[：:]\s*([0-9,]+).*?价值[：:]\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]+)?).*?总租金[：:]\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*/\s*天`)
+
+// parseLeaseStatistics parses out/list statisticsDataDesc, e.g.
+// "件数：363｜价值：¥616191.53｜总租金：¥590.78/天". The platform reports it
+// for the whole query regardless of pageSize/pageIndex.
+func parseLeaseStatistics(desc string) *platform.LeaseOrderSummary {
+	m := leaseStatisticsPattern.FindStringSubmatch(desc)
+	if m == nil {
+		return nil
+	}
+	orders, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
+	if err != nil || orders < 0 {
+		return nil
+	}
+	toFen := func(s string) (int64, bool) {
+		v, err := yuanToFen(json.Number(strings.ReplaceAll(s, ",", "")))
+		return v, err == nil && v >= 0
+	}
+	value, ok := toFen(m[2])
+	if !ok {
+		return nil
+	}
+	rent, ok := toFen(m[3])
+	if !ok {
+		return nil
+	}
+	return &platform.LeaseOrderSummary{Orders: orders, RentFen: rent, ValueFen: value}
+}
+
+// isSubletPendingDelivery prefers structured platform fields. Text matching
+// remains only as a fallback for older/observed payload variants.
+func (it leaseOrderItem) isSubletPendingDelivery() bool {
+	if it.OrderSubStatus.text != "" && numInt64(it.OrderSubStatus.Number()) == orderSubStatusSubletTransfer {
+		return true
+	}
+	if strings.TrimSpace(it.OrderSubStatusName) == orderSubStatusNameTransfer {
+		return true
+	}
+	return isSubletPendingStatus(it.statusText())
 }
 
 type leaseSubletListData struct {
@@ -208,7 +318,7 @@ func (c *Client) Snapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
 		snap.Errors = append(snap.Errors, "inventory: "+err.Error())
 	}
 
-	snap.LeasedOut, snap.Complete[platform.LeaseSourceLeasedOut], err = c.fetchLeasedOut(ctx)
+	snap.LeasedOut, snap.LeasedOutSummary, snap.Complete[platform.LeaseSourceLeasedOut], err = c.fetchLeasedOut(ctx)
 	if err != nil {
 		if errors.Is(err, errCredential) {
 			return snap, err
@@ -225,6 +335,7 @@ func (c *Client) Snapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
 	}
 
 	snap.Listings, snap.Complete[platform.LeaseSourceListings], err = c.fetchAllListings(ctx)
+	snap.Complete[platform.LeaseSourceSoonDue] = err == nil && snap.Complete[platform.LeaseSourceListings]
 	if err != nil {
 		if errors.Is(err, errCredential) {
 			return snap, err
@@ -245,7 +356,7 @@ func (c *Client) OrderSnapshot(ctx context.Context) (platform.LeaseSnapshot, err
 	}
 
 	var err error
-	snap.LeasedOut, snap.Complete[platform.LeaseSourceLeasedOut], err = c.fetchLeasedOut(ctx)
+	snap.LeasedOut, snap.LeasedOutSummary, snap.Complete[platform.LeaseSourceLeasedOut], err = c.fetchLeasedOut(ctx)
 	if err != nil {
 		if errors.Is(err, errCredential) {
 			return snap, err
@@ -435,8 +546,9 @@ func (c *Client) readInventory(ctx context.Context, refresh bool) ([]platform.Le
 	return items, true, nil
 }
 
-func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, bool, error) {
+func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, *platform.LeaseOrderSummary, bool, error) {
 	const pageSize = 50
+	var summary *platform.LeaseOrderSummary
 	raw, complete, err := fetchPaged(ctx, "leased_out", pageSize,
 		func(ctx context.Context, page int) (leasePage[leaseOrderItem], error) {
 			// The shared token bucket permits a burst. Space consecutive pages
@@ -449,7 +561,7 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, boo
 				}
 			}
 			body := map[string]any{
-				"gameId": 730, "pageIndex": page, "pageSize": pageSize,
+				"gameId": youpinGameIDInt, "pageIndex": page, "pageSize": pageSize,
 				"sortType": 0, "keywords": "",
 			}
 			respBody, err := c.leaseDo(ctx, sdk.OpListLeasedOut(), body)
@@ -460,6 +572,9 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, boo
 			if err != nil {
 				return leasePage[leaseOrderItem]{}, fmt.Errorf("leased_out envelope: %w", err)
 			}
+			if page == 1 {
+				summary = parseLeaseStatistics(data.StatisticsDataDesc)
+			}
 			return leasePage[leaseOrderItem]{rows: data.OrderDataList, echo: numInt64(data.PageIndex), hasEcho: data.PageIndex.String() != ""}, nil
 		},
 		func(it leaseOrderItem) string { return it.OrderID.String() },
@@ -467,7 +582,7 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, boo
 
 	orders := make([]platform.LeaseOrder, 0, len(raw))
 	for _, it := range raw {
-		status := strings.TrimSpace(it.Status)
+		status := it.statusText()
 		if terminalOrderStatuses[status] {
 			continue
 		}
@@ -488,22 +603,42 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, boo
 			v := *it.EnabledSubletStatus == 1
 			subletEnabled = &v
 		}
+		expires := numInt64(it.LeaseExpireTimestamp.Number())
+		if expires == 0 {
+			expires = numInt64(it.EndTime.Number())
+		}
+		if expires >= 1_000_000_000 && expires < 10_000_000_000 {
+			expires *= 1000
+		}
+		rent := it.dailyRentFen()
+		subletPending := it.isSubletPendingDelivery()
 		orders = append(orders, platform.LeaseOrder{
-			PendingDelivery: status == "待发货" || status == "待卖家发货" || status == "待出租方发货" || status == "等待发货",
+			DailyRentFen: rent, SubletPendingDelivery: subletPending,
+			PendingDelivery: subletPending || status == "待发货" || status == "待卖家发货" || status == "待出租方发货" || status == "等待发货",
 			ReferencePrice:  it.CommodityInfo.referenceFen(),
 			OrderID:         it.OrderID.String(),
 			AssetID:         it.SteamAssetID.String(),
 			TemplateID:      it.TemplateID.String(),
 			ItemName:        it.ItemName,
+			OrderStatus:     status,
 			SubletEnabled:   subletEnabled,
 			Category:        platform.LeaseCategory(it.ItemName),
-			ExpiresAt:       numInt64(it.EndTime.Number()),
+			ExpiresAt:       expires,
 		})
 	}
 	if err != nil {
-		return orders, false, err
+		return orders, summary, false, err
 	}
-	return orders, complete, nil
+	return orders, summary, complete, nil
+}
+
+// isSubletPendingStatus matches the platform's sublet delivery states. The
+// confirmed app wording is "待老租客发货"; keep legacy/observed variants.
+func isSubletPendingStatus(status string) bool {
+	return strings.Contains(status, "租客发货") ||
+		strings.Contains(status, "转租方发货") ||
+		strings.Contains(status, "上家发货") ||
+		status == "转租待发货"
 }
 
 // LeaseSubletCandidateShape exposes only the JSON field layout of a candidate.
@@ -539,7 +674,7 @@ func (c *Client) LeaseSubletCandidateShape(ctx context.Context, orderID string) 
 
 func (c *Client) LeaseOrderShape(ctx context.Context, orderID string) (string, error) {
 	for page := 1; page <= 10; page++ {
-		body := map[string]any{"gameId": 730, "pageIndex": page, "pageSize": 50, "sortType": 0, "keywords": ""}
+		body := map[string]any{"gameId": youpinGameIDInt, "pageIndex": page, "pageSize": 50, "sortType": 0, "keywords": ""}
 		respBody, err := c.leaseDo(ctx, sdk.OpListLeasedOut(), body)
 		if err != nil {
 			return "", err
@@ -573,6 +708,15 @@ func (c *Client) fetchSubletCandidates(ctx context.Context) ([]platform.SubletCa
 	const pageSize = 20
 	raw, complete, err := fetchPaged(ctx, "sublet", pageSize,
 		func(ctx context.Context, page int) (leasePage[leaseSubletItem], error) {
+			// The shared token bucket permits a burst. Space consecutive pages
+			// so a larger candidate list does not trip YouPin's rate limit.
+			if page > 1 {
+				select {
+				case <-ctx.Done():
+					return leasePage[leaseSubletItem]{}, ctx.Err()
+				case <-time.After(time.Second):
+				}
+			}
 			body := map[string]any{"pageIndex": page, "pageSize": pageSize}
 			respBody, err := c.leaseDo(ctx, sdk.OpListSubletCandidates(), body)
 			if err != nil {
@@ -610,8 +754,7 @@ func (c *Client) fetchSubletCandidates(ctx context.Context) ([]platform.SubletCa
 	return cands, complete, nil
 }
 
-// fetchAllListings reads both channels; only both succeeding marks the
-// listings source complete.
+// All three listing feeds must succeed before planning writes.
 func (c *Client) fetchAllListings(ctx context.Context) ([]platform.LeaseListing, bool, error) {
 	normal, normalComplete, normalErr := c.fetchLeasedInventory(ctx, platform.LeaseChannelNormal)
 	if normalErr != nil {
@@ -621,7 +764,34 @@ func (c *Client) fetchAllListings(ctx context.Context) ([]platform.LeaseListing,
 	if zeroErr != nil {
 		return append(normal, zero...), false, zeroErr
 	}
-	return append(normal, zero...), normalComplete && zeroComplete, nil
+	due, dueComplete, dueErr := c.fetchLeasedInventory(ctx, soonDueChannel)
+	listings := append(normal, zero...)
+	if dueErr != nil {
+		// The soon-due feed is optional: its failure must not mark the main
+		// listings source incomplete or block unrelated listing writes.
+		return listings, normalComplete && zeroComplete, &optionalListingSourceError{
+			err: fmt.Errorf("0CD 临期挂单: %w", dueErr),
+		}
+	}
+	byID := make(map[string]int, len(listings))
+	for i, l := range listings {
+		if _, seen := byID[l.CommodityID]; !seen {
+			byID[l.CommodityID] = i
+		}
+	}
+	for _, l := range due {
+		if i, ok := byID[l.CommodityID]; ok {
+			existing := &listings[i]
+			if existing.AssetID != l.AssetID || existing.TemplateID != l.TemplateID {
+				return listings, false, fmt.Errorf("临期挂单 %s 资产或模板冲突", l.CommodityID)
+			}
+			existing.SoonDue = true
+			continue
+		}
+		byID[l.CommodityID] = len(listings)
+		listings = append(listings, l)
+	}
+	return listings, normalComplete && zeroComplete && dueComplete, nil
 }
 
 // itemNameWithWear appends the CS2 wear label to an inventory shot name.
@@ -717,11 +887,21 @@ func (c *Client) fetchLeasedInventory(ctx context.Context, channel platform.Leas
 		op = sdk.OpListZeroCDListings()
 	}
 
+	soonDue := channel == soonDueChannel
+	if soonDue {
+		label = "0CD 临期挂单"
+		op = sdk.OpListZeroCDSoonDue()
+		channel = platform.LeaseChannelZeroCD
+	}
 	raw, complete, err := fetchPaged(ctx, "listings_"+string(channel), pageSize,
 		func(ctx context.Context, page int) (leasePage[leaseListingItem], error) {
 			body := map[string]any{
 				"pageIndex": page, "pageSize": pageSize,
 				"whetherMerge": 0, "Sessionid": c.session.DeviceID(),
+			}
+			if soonDue {
+				// Captured official request returns all soon-due items in one page.
+				body = map[string]any{"pageCode": soonDuePageCode}
 			}
 			respBody, err := c.leaseDo(ctx, op, body)
 			if err != nil {
@@ -733,7 +913,7 @@ func (c *Client) fetchLeasedInventory(ctx context.Context, channel platform.Leas
 			if err := json.Unmarshal(respBody, &envelope); err != nil {
 				return leasePage[leaseListingItem]{}, fmt.Errorf("%s第 %d 页响应格式错误: %w", label, page, err)
 			}
-			if envelope.Code == 9004001 {
+			if envelope.Code == apiCodeEmptyList {
 				return leasePage[leaseListingItem]{}, nil
 			}
 			if envelope.Code != 0 {
@@ -743,7 +923,7 @@ func (c *Client) fetchLeasedInventory(ctx context.Context, channel platform.Leas
 			if err := json.Unmarshal(envelope.Data, &data); err != nil {
 				return leasePage[leaseListingItem]{}, fmt.Errorf("%s第 %d 页数据格式错误: %w", label, page, err)
 			}
-			pg := leasePage[leaseListingItem]{rows: data.CommodityInfoList}
+			pg := leasePage[leaseListingItem]{rows: data.CommodityInfoList, last: soonDue}
 			if data.PageIndex.text != "" {
 				pg.hasEcho = true
 				pg.echo, err = data.PageIndex.Number().Int64()
@@ -759,7 +939,7 @@ func (c *Client) fetchLeasedInventory(ctx context.Context, channel platform.Leas
 	listings := make([]platform.LeaseListing, 0, len(raw))
 	for _, it := range raw {
 		l := platform.LeaseListing{
-			FreeRent:                it.FreeRent,
+			SoonDue: soonDue, FreeRent: it.FreeRent,
 			PlatformMaxDailyRentFen: maxDailyFen(it),
 			CommodityID:             it.ID.String(),
 			AssetID:                 it.SteamAssetID.String(),
@@ -942,7 +1122,7 @@ func onceList[T any](fetch fetchList[T]) fetchList[T] {
 func (c *Client) inspect(ctx context.Context, ref platform.TargetRef, inventory fetchList[platform.LeaseInventoryItem], list fetchList[platform.LeaseListing]) (platform.LiveState, error) {
 	switch ref.Kind {
 	case "order":
-		orders, complete, err := c.fetchLeasedOut(ctx)
+		orders, _, complete, err := c.fetchLeasedOut(ctx)
 		if err != nil {
 			return platform.LiveState{SourceComplete: false}, nil
 		}
@@ -957,19 +1137,20 @@ func (c *Client) inspect(ctx context.Context, ref platform.TargetRef, inventory 
 		return platform.LiveState{SourceComplete: complete}, nil
 	case "listing":
 		listings, complete, err := list(ctx)
-		if err != nil {
+		optionalErr := isOptionalListingSourceError(err)
+		if err != nil && (!complete || errors.Is(err, errCredential) || !optionalErr) {
 			return platform.LiveState{SourceComplete: false}, nil
 		}
 		for _, l := range listings {
 			if l.CommodityID == ref.CommodityID {
 				return platform.LiveState{
 					Found: true, Kind: "listing", CommodityID: l.CommodityID, AssetID: l.AssetID,
-					ShortDailyRent: l.ShortDailyRent, LongDailyRent: l.LongDailyRent, Deposit: l.Deposit, MaxDays: l.MaxDays, CanSell: l.CanSell, Channel: l.Channel,
+					ShortDailyRent: l.ShortDailyRent, LongDailyRent: l.LongDailyRent, Deposit: l.Deposit, MaxDays: l.MaxDays, CanSell: l.CanSell, Channel: l.Channel, SoonDue: l.SoonDue,
 					SourceComplete: complete && !l.MissingTerms(),
 				}, nil
 			}
 		}
-		return platform.LiveState{SourceComplete: complete}, nil
+		return platform.LiveState{SourceComplete: complete && !optionalErr}, nil
 	case "asset":
 		items, complete, err := inventory(ctx)
 		if err != nil {
@@ -987,19 +1168,20 @@ func (c *Client) inspect(ctx context.Context, ref platform.TargetRef, inventory 
 	case "asset_listing":
 		// 按 AssetID 在两个挂单渠道查找关联商品（上架回查/防重复上架）
 		listings, complete, err := list(ctx)
-		if err != nil {
+		optionalErr := isOptionalListingSourceError(err)
+		if err != nil && (!complete || errors.Is(err, errCredential) || !optionalErr) {
 			return platform.LiveState{SourceComplete: false}, nil
 		}
 		for _, l := range listings {
 			if l.AssetID == ref.AssetID {
 				return platform.LiveState{
 					Found: true, Kind: "listing", AssetID: l.AssetID, CommodityID: l.CommodityID,
-					ShortDailyRent: l.ShortDailyRent, LongDailyRent: l.LongDailyRent, Deposit: l.Deposit, MaxDays: l.MaxDays, CanSell: l.CanSell, Channel: l.Channel,
+					ShortDailyRent: l.ShortDailyRent, LongDailyRent: l.LongDailyRent, Deposit: l.Deposit, MaxDays: l.MaxDays, CanSell: l.CanSell, Channel: l.Channel, SoonDue: l.SoonDue,
 					SourceComplete: complete && !l.MissingTerms(),
 				}, nil
 			}
 		}
-		return platform.LiveState{SourceComplete: complete}, nil
+		return platform.LiveState{SourceComplete: complete && !optionalErr}, nil
 	default:
 		return platform.LiveState{}, fmt.Errorf("unsupported inspect kind %q", ref.Kind)
 	}
@@ -1010,9 +1192,10 @@ func (c *Client) inspect(ctx context.Context, ref platform.TargetRef, inventory 
 // ---------------------------------------------------------------------------
 
 type leasePage[T any] struct {
-	rows    []T
-	echo    int64 // 0 = 未返回页码
-	hasEcho bool
+	more, last bool
+	rows       []T
+	echo       int64 // 0 = 未返回页码
+	hasEcho    bool
 }
 
 // fetchPaged pages a list with integrity guards: short or empty page ends
@@ -1056,7 +1239,7 @@ func fetchPaged[T any](
 			return rows, false, fmt.Errorf("%s duplicate page: no new ids on page %d", name, page)
 		}
 		rows = append(rows, pg.rows...)
-		if len(pg.rows) < pageSize {
+		if pg.last || (!pg.more && len(pg.rows) < pageSize) {
 			return rows, true, nil
 		}
 	}
@@ -1215,7 +1398,7 @@ func yuanToFen(n json.Number) (int64, error) {
 	return v, nil
 }
 
-// Normal lease repricing, single-asset listing, and 0CD sublet opening have
-// been submitted to YouPin and confirmed by read-back. 0CD listing reprice and
-// listing with a 0CD config remain rejected in the writer.
+// Normal lease repricing, single-asset listing (including optional inline
+// 0CD config), 0CD listing reprice and 0CD sublet opening are supported; the
+// executor verifies returned 0CD switch and pricing coefficient by read-back.
 func (*Client) LeaseWritesVerified() bool { return true }

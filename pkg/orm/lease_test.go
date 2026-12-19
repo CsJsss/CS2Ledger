@@ -412,3 +412,100 @@ func TestLeaseUpgradeFromGoodsPrices(t *testing.T) {
 		t.Fatalf("unexpected lease defaults: %+v", fresh)
 	}
 }
+
+func TestLeaseUrgeMigrationCreatesColumns(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	files := repoFSForTest(t)
+	old, oldDB, err := NewORM(db, migrationsBefore{files, "009_"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old == nil {
+		t.Fatal("old ORM nil")
+	}
+	columns := func(table string) map[string]bool {
+		rows, err := oldDB.Raw("PRAGMA table_info(" + table + ")").Rows()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		out := map[string]bool{}
+		for rows.Next() {
+			var cid, notnull, pk int
+			var name, ctype string
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = true
+		}
+		return out
+	}
+	if columns("lease_policies")["urge_interval_minutes"] || columns("lease_targets")["last_urge_at"] {
+		t.Fatal("urge columns must not exist before 009")
+	}
+	o, upgraded, err := NewORM(db, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !columns("lease_policies")["urge_interval_minutes"] || !columns("lease_targets")["last_urge_at"] {
+		t.Fatal("009 must create urge columns")
+	}
+	p := model.LeasePolicy{AccountID: 1, ScopeType: "account", Enabled: true, CycleMinutes: 30, Timezone: "Asia/Shanghai"}
+	if err := o.CreateLeasePolicy(&p); err != nil {
+		t.Fatal(err)
+	}
+	var saved model.LeasePolicy
+	if err := upgraded.First(&saved, p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.UrgeIntervalMinutes != 60 {
+		t.Fatalf("default urge interval = %d, want 60", saved.UrgeIntervalMinutes)
+	}
+}
+
+func TestLeaseTrendMigrationCreatesTable(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	files := repoFSForTest(t)
+	_, old, err := NewORM(db, migrationsBefore{files, "008_"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Migrator().HasTable("lease_trend_points") {
+		t.Fatal("lease_trend_points must not exist before 008")
+	}
+	o, upgraded, err := NewORM(db, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !upgraded.Migrator().HasTable("lease_trend_points") {
+		t.Fatal("008 must create lease_trend_points")
+	}
+	if err := o.SaveLeaseTrend(&model.LeaseTrendPoint{AccountID: 1, Hour: 2, CollectedAt: 20, Orders: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLeaseTrendLatestPerAccountHour(t *testing.T) {
+	o, cleanup := setupTestDB(t)
+	defer cleanup()
+	for _, p := range []model.LeaseTrendPoint{{AccountID: 1, Hour: 2, CollectedAt: 20}, {AccountID: 1, Hour: 1, CollectedAt: 11}, {AccountID: 1, Hour: 1, CollectedAt: 12}, {AccountID: 1, Hour: 1, CollectedAt: 10}, {AccountID: 2, Hour: 1, CollectedAt: 13}} {
+		if err := o.SaveLeaseTrend(&p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := o.ListLeaseTrend(1)
+	if err != nil || len(rows) != 2 || rows[0].CollectedAt != 12 || rows[1].CollectedAt != 20 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+}

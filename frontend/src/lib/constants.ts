@@ -40,3 +40,7 @@ export const inventoryStatusColor: Record<string, 'default' | 'success' | 'warni
   listed: 'success',
   rented: 'warning',
 };
+
+export const DEFAULT_LEASE_SERVICE_FEE_PCT = 10;
+export const DEFAULT_LEASE_SUBLET_RATE_PCT = 80;
+export const DEFAULT_LEASE_ACTIVE_REFRESH_HOURS = 24;

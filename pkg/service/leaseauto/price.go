@@ -24,6 +24,7 @@ type PricingConfig struct {
 	CoefficientBP                    int64  // 默认 10000（lowest_minus_one 不乘系数）
 	StepFen                          int64  // 默认 1（平台报价步长）
 	MinDailyRentFen, MaxDailyRentFen int64  // 0=不限
+	ScopedMaxCap                     bool   // MaxDailyRentFen came from a scope row or free-rent cap
 	MinQuotes                        int    // 默认 5（lowest_minus_one 为 1）
 	QuoteMaxAgeMs                    int64  // 默认 5*60*1000
 	LongEnabled                      bool   // 默认 true

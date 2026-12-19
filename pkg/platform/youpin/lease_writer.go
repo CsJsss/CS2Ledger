@@ -3,20 +3,22 @@ package youpin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
+	"github.com/CsJsss/CS2Ledger/pkg/platform/httpclient"
 	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
+	uuyp "github.com/CsJsss/cs2-uuyp-sdk/sdk"
 )
 
 // ---------------------------------------------------------------------------
 // Reprice
 // ---------------------------------------------------------------------------
-
-const youpinGameID = "730"
 
 // repriceInitRaw fetches the raw reprice-init response for one commodity.
 func (c *Client) repriceInitRaw(ctx context.Context, commodityID string) ([]byte, error) {
@@ -148,7 +150,7 @@ func (c *Client) ListingInitCandidateShapes(ctx context.Context, assetID string)
 	for _, path := range listingInitCandidatePaths {
 		body := map[string]any{
 			"assetIdList": []string{assetID},
-			"gameId":      "730",
+			"gameId":      youpinGameID,
 			"Sessionid":   c.session.DeviceID(),
 		}
 		status, respBody, err := c.doRequest(ctx, sdk.Operation{Method: "POST", Path: path}, nil, body)
@@ -344,7 +346,9 @@ func (c *Client) fetchRepriceTermsForChannel(ctx context.Context, commodityID st
 			CompensationTypeCode *int64 `json:"compensationTypeCode"`
 		} `json:"normalLeaseCompensationMap"`
 		ZeroCDRentConfigMap map[string]struct {
-			ZeroCDRentSwitch int64 `json:"zeroCDRentSwitch"`
+			ZeroCDRentSwitch                   int64      `json:"zeroCDRentSwitch"`
+			PricingType                        flexNumber `json:"pricingType"`
+			MarketDynamicPricingMinCoefficient flexNumber `json:"marketDynamicPricingMinCoefficient"`
 		} `json:"zeroCDRentConfigMap"`
 	}
 	if parsed, err := parseYoupin[json.RawMessage](respBody); err == nil {
@@ -366,7 +370,15 @@ func (c *Client) fetchRepriceTermsForChannel(ctx context.Context, commodityID st
 			CurrentShortFen: state.ShortDailyRent, CurrentLongFen: state.LongDailyRent,
 		}
 		if zero, ok := modern.ZeroCDRentConfigMap[commodityID]; ok {
-			terms.ZeroCD = &platform.ZeroCDTerms{Switch: zero.ZeroCDRentSwitch}
+			pricingType, hasType := parseFlexInt64(zero.PricingType)
+			coefficient, hasCoefficient := parseFlexInt64(zero.MarketDynamicPricingMinCoefficient)
+			terms.ZeroCD = &platform.ZeroCDTerms{
+				Switch:            zero.ZeroCDRentSwitch,
+				PricingType:       pricingType,
+				PricingMinPercent: coefficient,
+				HasPricingType:    hasType,
+				HasMinCoefficient: hasCoefficient,
+			}
 		}
 		return terms, nil
 	}
@@ -449,10 +461,19 @@ func shapeValue(value any, depth int) string {
 	}
 }
 
-// Reprice changes the authorized daily-rent fields and preserves every
-// other term. 0CD 转租挂单调价走同一 PriceChangeWithLeaseV2（标准字段），
-// 实测平台会把挂单的 zeroCDRentSwitch 重置为 0；恢复由订单级 sublet/open 处理。
-// 普通渠道挂单若预检报告 0CD 配置非关闭，仍拒绝调价（防误关 0CD）。
+// The SDK uses nested ZeroCDConfig on both ItemInfos and Commoditys.
+func applyZeroCD(item map[string]any, cfg *platform.ListZeroCDConfig) error {
+	if cfg == nil {
+		return nil
+	}
+	if cfg.PricingType != 0 || cfg.PricingMinPercent <= 0 || cfg.PricingMinPercent > 100 {
+		return fmt.Errorf("0CD 动态定价比例无效")
+	}
+	item["SupportZeroCD"] = 1
+	item["ZeroCDConfig"] = map[string]any{"PricingType": 0, "MinCoefficient": strconv.FormatInt(cfg.PricingMinPercent, 10)}
+	return nil
+}
+
 func (c *Client) Reprice(ctx context.Context, req platform.RepriceRequest) (platform.Receipt, error) {
 	return c.repriceCore(ctx, req)
 }
@@ -484,8 +505,31 @@ func (c *Client) repriceCore(ctx context.Context, req platform.RepriceRequest) (
 	if terms == nil {
 		return rejectedReceipt(req.CommodityID, "预检未返回该商品条款"), nil
 	}
-	if channel == platform.LeaseChannelNormal && terms.ZeroCD != nil && terms.ZeroCD.Switch != 0 {
+	if terms.ZeroCD != nil && terms.ZeroCD.Switch != 0 && (terms.ZeroCD.Switch != 1 || (channel == platform.LeaseChannelNormal && req.ZeroCD == nil)) {
 		return rejectedReceipt(req.CommodityID, "该挂单 0CD 配置已开启或状态未知，调价无法保证保留（已实测会关闭），已暂停"), nil
+	}
+	if terms.ZeroCD != nil && terms.ZeroCD.HasPricingType && terms.ZeroCD.PricingType == 1 {
+		// 自定义短长租价由用户固定，不纳入自动调价；执行器会把该挂单暂停托管。
+		return rejectedReceipt(req.CommodityID, platform.ZeroCDCustomPricingReason), nil
+	}
+	zeroCD := req.ZeroCD
+	if zeroCD != nil {
+		if terms.ZeroCD == nil {
+			if channel == platform.LeaseChannelZeroCD {
+				return rejectedReceipt(req.CommodityID, "预检缺少挂单 0CD 配置，无法保留现有系数，已暂停"), nil
+			}
+		} else {
+			if !terms.ZeroCD.HasPricingType {
+				return rejectedReceipt(req.CommodityID, "挂单 0CD 定价方式缺失，调价无法保留，已暂停"), nil
+			}
+			if terms.ZeroCD.PricingType != 0 {
+				return rejectedReceipt(req.CommodityID, fmt.Sprintf("挂单 0CD 定价方式不支持（pricingType=%d），调价无法保留，已暂停", terms.ZeroCD.PricingType)), nil
+			}
+			if !terms.ZeroCD.HasMinCoefficient || terms.ZeroCD.PricingMinPercent <= 0 {
+				return rejectedReceipt(req.CommodityID, "挂单 0CD 动态定价系数缺失，调价无法保留，已暂停"), nil
+			}
+			zeroCD = &platform.ListZeroCDConfig{PricingType: 0, PricingMinPercent: terms.ZeroCD.PricingMinPercent}
+		}
 	}
 	if terms.CanSell {
 		return rejectedReceipt(req.CommodityID, "租售同挂调价尚未通过真实契约验证"), nil
@@ -520,6 +564,9 @@ func (c *Client) repriceCore(ctx context.Context, req platform.RepriceRequest) (
 		item["Price"] = json.Number(formatFen(*terms.SellPriceFen))
 	}
 
+	if err := applyZeroCD(item, zeroCD); err != nil {
+		return rejectedReceipt(req.CommodityID, err.Error()), nil
+	}
 	body := map[string]any{
 		"Commoditys": []any{item},
 		"Sessionid":  c.session.DeviceID(),
@@ -543,7 +590,9 @@ func (c *Client) repriceCore(ctx context.Context, req platform.RepriceRequest) (
 			continue
 		}
 		if r.IsSuccess == 1 {
-			return acceptedReceipt(req.CommodityID, ""), nil
+			receipt := acceptedReceipt(req.CommodityID, "")
+			receipt.ZeroCD = zeroCD
+			return receipt, nil
 		}
 		return rejectedReceipt(req.CommodityID, r.Message), nil
 	}
@@ -565,8 +614,7 @@ type listAssetResult struct {
 	Remark      string `json:"Remark"`
 }
 
-// ListAsset lists one idle asset on the normal lease channel. Requests
-// carrying ZeroCD are rejected: the platform ignores the 0CD fields on listing.
+// ListAsset optionally enables dynamic 0CD pricing in the listing request.
 func (c *Client) ListAsset(ctx context.Context, req platform.ListRequest) (platform.Receipt, error) {
 	return c.listAssetCore(ctx, req)
 }
@@ -582,11 +630,6 @@ func (c *Client) listAssetCore(ctx context.Context, req platform.ListRequest) (p
 	if req.ShortFen <= 0 || req.DepositFen <= 0 || req.MaxDays <= 0 || (req.LongFen != nil && (*req.LongFen <= 0 || *req.LongFen > req.ShortFen)) || req.CompensationType == nil {
 		return rejectedReceipt(req.AssetID, "上架租金、押金、租期或赔付条款无效"), nil
 	}
-	// 0CD 契约灰测（2026-12-17）证明 SellInventoryWithLeaseV2 会忽略 0CD
-	// 字段：带上架的 0CD 配置不会生效。恢复写入前需找到真实契约。
-	if req.ZeroCD != nil {
-		return rejectedReceipt(req.AssetID, "上架请求的 0CD 字段被平台忽略（已实测），真实写入已暂停"), nil
-	}
 	item := map[string]any{
 		"AssetId":        assetID,
 		"IsCanLease":     true,
@@ -601,8 +644,11 @@ func (c *Client) listAssetCore(ctx context.Context, req platform.ListRequest) (p
 	if req.CompensationType != nil {
 		item["CompensationType"] = *req.CompensationType
 	}
+	if err := applyZeroCD(item, req.ZeroCD); err != nil {
+		return rejectedReceipt(req.AssetID, err.Error()), nil
+	}
 	body := map[string]any{
-		"GameId":    730,
+		"GameId":    youpinGameIDInt,
 		"ItemInfos": []any{item},
 		"Sessionid": c.session.DeviceID(),
 	}
@@ -631,7 +677,9 @@ func (c *Client) listAssetCore(ctx context.Context, req platform.ListRequest) (p
 			continue
 		}
 		if r.Status == 1 {
-			return acceptedReceipt(req.AssetID, strconv.FormatInt(r.CommodityID, 10)), nil
+			receipt := acceptedReceipt(req.AssetID, strconv.FormatInt(r.CommodityID, 10))
+			receipt.ZeroCD = req.ZeroCD
+			return receipt, nil
 		}
 		return rejectedReceipt(req.AssetID, r.Remark), nil
 	}
@@ -670,6 +718,114 @@ func (c *Client) EnableSublet(ctx context.Context, req platform.SubletRequest) (
 		return rejectedReceipt(req.OrderID, fmt.Sprintf("code=%d %s", resp.Code, resp.Msg)), nil
 	}
 	return acceptedReceipt(req.OrderID, ""), nil
+}
+
+func leaseResponseMsg(body []byte) string {
+	var env map[string]json.RawMessage
+	if json.Unmarshal(body, &env) != nil {
+		return ""
+	}
+	for _, key := range []string{"msg", "Msg", "message", "Message"} {
+		raw, ok := env[key]
+		if !ok {
+			continue
+		}
+		var msg string
+		if json.Unmarshal(raw, &msg) == nil {
+			if msg = strings.TrimSpace(msg); msg != "" {
+				return msg
+			}
+		}
+	}
+	return ""
+}
+
+func leaseCodeReason(code int, msg string) string {
+	switch code {
+	case apiCodeSessionExpired:
+		return uuyp.ErrSessionExpired.Error()
+	case apiCodeRateLimited:
+		return uuyp.ErrRateLimited.Error()
+	}
+	if msg != "" {
+		return fmt.Sprintf("code=%d %s", code, msg)
+	}
+	return fmt.Sprintf("code=%d", code)
+}
+
+// checkUrgeButton runs the official per-order button check (type=3) before
+// sending the urge request. A null data payload is expected; the business
+// code decides whether the button is available.
+func (c *Client) checkUrgeButton(ctx context.Context, orderID string) (bool, string) {
+	status, body, err := c.doRequest(ctx, sdk.OpCheckLeaseButton(),
+		map[string]string{"type": urgeButtonType, "orderId": orderID}, nil)
+	if err != nil {
+		return false, fmt.Sprintf("催发货按钮校验失败: %v", err)
+	}
+	if status >= 300 {
+		return false, fmt.Sprintf("催发货按钮校验失败: HTTP %d", status)
+	}
+	code, ok := uuyp.ResponseCode(body)
+	if !ok {
+		return false, "催发货按钮校验响应无法解析"
+	}
+	if code != 0 {
+		return false, leaseCodeReason(code, leaseResponseMsg(body))
+	}
+	return true, ""
+}
+
+// UrgeDelivery sends a delivery reminder for a sublet order waiting on the
+// previous renter. The official flow checks button type=3 first and then
+// posts the same /order/lease/urge/return endpoint used by the app.
+func (c *Client) UrgeDelivery(ctx context.Context, req platform.UrgeDeliveryRequest) (platform.Receipt, error) {
+	orderID := strings.TrimSpace(req.OrderID)
+	if n, err := strconv.ParseInt(orderID, 10, 64); err != nil || n <= 0 {
+		return rejectedReceipt(req.OrderID, "订单 ID 无效"), nil
+	}
+	c.registerDevice(ctx)
+	if ok, reason := c.checkUrgeButton(ctx, orderID); !ok {
+		return rejectedReceipt(orderID, reason), nil
+	}
+	body := map[string]any{
+		"orderId":   orderID,
+		"Sessionid": c.session.DeviceID(),
+	}
+	status, respBody, err := c.doRequest(ctx, sdk.OpUrgeLeaseReturn(), nil, body)
+	if status >= http.StatusInternalServerError {
+		return unknownReceipt(orderID), nil
+	}
+	if status >= http.StatusBadRequest {
+		reason := fmt.Sprintf("HTTP %d", status)
+		if err != nil {
+			reason = err.Error()
+		}
+		if msg := leaseResponseMsg(respBody); msg != "" {
+			reason += " " + msg
+		}
+		return rejectedReceipt(orderID, reason), nil
+	}
+	if status >= http.StatusMultipleChoices {
+		reason := fmt.Sprintf("HTTP %d", status)
+		if err != nil {
+			reason = err.Error()
+		}
+		return rejectedReceipt(orderID, reason), nil
+	}
+	if err != nil {
+		if errors.Is(err, httpclient.ErrRateLimitWait) {
+			return rejectedReceipt(orderID, err.Error()), nil
+		}
+		return unknownReceipt(orderID), nil
+	}
+	code, ok := uuyp.ResponseCode(respBody)
+	if !ok {
+		return unknownReceipt(orderID), nil
+	}
+	if code != 0 {
+		return rejectedReceipt(orderID, leaseCodeReason(code, leaseResponseMsg(respBody))), nil
+	}
+	return acceptedReceipt(orderID, ""), nil
 }
 
 func rejectedReceipt(key, reason string) platform.Receipt {

@@ -3,6 +3,7 @@ package orm
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
@@ -22,6 +23,8 @@ var ErrLeaseActionInFlight = errors.New("lease action already in flight")
 
 // LeaseInterface is the persistence surface for lease automation.
 type LeaseInterface interface {
+	SaveLeaseTrend(*model.LeaseTrendPoint) error
+	ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error)
 	SaveLeaseSettings(*model.LeasePolicy, []model.LeasePolicy) error
 	PendingLeaseAccounts() ([]uint, error)
 	UnresolvedLeaseActions(accountID uint) ([]model.LeaseAction, error)
@@ -35,6 +38,7 @@ type LeaseInterface interface {
 	// PauseLeaseTarget sets/clears paused_reason on one target row without
 	// touching any other column (price memory, cooldown, identity survive).
 	PauseLeaseTarget(accountID uint, externalID, reason string) error
+	UpdateLeaseTargetLastUrgeAt(accountID uint, externalID string, at int64) error
 	// UpdateLeaseTargetByID updates one target row in place by primary key
 	// (used when kind/external_id change, e.g. asset → listing conversion).
 	UpdateLeaseTargetByID(*model.LeaseTarget) error
@@ -75,18 +79,19 @@ func (o *ormImpl) UpdateLeasePolicyWithRevision(p *model.LeasePolicy) error {
 		"auth_reprice_sublet": p.AuthRepriceSublet,
 		"auth_enable_sublet":  p.AuthEnableSublet,
 		"min_rent_bp":         p.MinRentBP, "include_names": p.IncludeNames, "exclude_names": p.ExcludeNames,
-		"min_daily_rent_fen":  p.MinDailyRentFen,
-		"max_daily_rent_fen":  p.MaxDailyRentFen,
-		"coefficient_bp":      p.CoefficientBP,
-		"pricing_mode":        p.PricingMode,
-		"long_enabled":        p.LongEnabled,
-		"long_lease_days":     p.LongLeaseDays,
-		"deposit_position_bp": p.DepositPositionBP,
-		"max_days":            p.MaxDays,
-		"compensation_type":   p.CompensationType,
-		"cycle_minutes":       p.CycleMinutes,
-		"timezone":            p.Timezone,
-		"round_cap":           p.RoundCap,
+		"min_daily_rent_fen":    p.MinDailyRentFen,
+		"max_daily_rent_fen":    p.MaxDailyRentFen,
+		"coefficient_bp":        p.CoefficientBP,
+		"pricing_mode":          p.PricingMode,
+		"long_enabled":          p.LongEnabled,
+		"long_lease_days":       p.LongLeaseDays,
+		"deposit_position_bp":   p.DepositPositionBP,
+		"max_days":              p.MaxDays,
+		"compensation_type":     p.CompensationType,
+		"cycle_minutes":         p.CycleMinutes,
+		"timezone":              p.Timezone,
+		"round_cap":             p.RoundCap,
+		"urge_interval_minutes": p.UrgeIntervalMinutes,
 	}
 	res := o.db.Model(&model.LeasePolicy{}).
 		Where("id = ? AND account_id = ? AND scope_type = ? AND scope_id = ? AND revision = ?", p.ID, p.AccountID, p.ScopeType, p.ScopeID, p.Revision).
@@ -119,7 +124,7 @@ var leaseTargetUpsertColumns = []string{
 	"auto_listed", "channel", "eligible", "expires_at", "observed_at", "fingerprint",
 	"last_confirmed_price", "first_confirmed_price", "first_confirmed_at",
 	"last_confirmed_long_price", "first_confirmed_long_price", "first_confirmed_long_at",
-	"last_price_change_at", "paused_reason", "next_check_at", "updated_at",
+	"last_price_change_at", "paused_reason", "next_check_at", "last_urge_at", "updated_at",
 }
 
 func upsertLeaseTarget(db *gorm.DB, t *model.LeaseTarget) error {
@@ -141,6 +146,12 @@ func (o *ormImpl) PauseLeaseTarget(accountID uint, externalID, reason string) er
 		Updates(map[string]any{"paused_reason": reason, "next_check_at": 0}).Error
 }
 
+func (o *ormImpl) UpdateLeaseTargetLastUrgeAt(accountID uint, externalID string, at int64) error {
+	return o.db.Model(&model.LeaseTarget{}).
+		Where("account_id = ? AND kind = ? AND external_id = ?", accountID, "order", externalID).
+		Update("last_urge_at", at).Error
+}
+
 func (o *ormImpl) UpdateLeaseTargetByID(t *model.LeaseTarget) error {
 	updates := map[string]any{
 		"auto_listed": t.AutoListed, "kind": t.Kind, "external_id": t.ExternalID,
@@ -156,6 +167,7 @@ func (o *ormImpl) UpdateLeaseTargetByID(t *model.LeaseTarget) error {
 		"first_confirmed_long_at":    t.FirstConfirmedLongAt,
 		"last_price_change_at":       t.LastPriceChangeAt,
 		"paused_reason":              t.PausedReason, "next_check_at": t.NextCheckAt,
+		"last_urge_at": t.LastUrgeAt,
 	}
 	return o.db.Model(&model.LeaseTarget{}).Where("id = ?", t.ID).Updates(updates).Error
 }
@@ -205,6 +217,7 @@ func (o *ormImpl) UpdateLeaseAction(a *model.LeaseAction) error {
 		"reason":       a.Reason,
 		"attempts":     a.Attempts,
 		"confirmed_at": a.ConfirmedAt,
+		"desired_json": a.DesiredJSON,
 	}
 	return o.db.Model(&model.LeaseAction{}).Where("id = ?", a.ID).Updates(updates).Error
 }
@@ -274,4 +287,19 @@ func (o *ormImpl) UnresolvedLeaseActions(accountID uint) ([]model.LeaseAction, e
 	var actions []model.LeaseAction
 	err := o.db.Where("account_id = ? AND status IN ?", accountID, []string{"pending", "sending", "accepted", "unknown"}).Find(&actions).Error
 	return actions, err
+}
+
+func (o *ormImpl) SaveLeaseTrend(point *model.LeaseTrendPoint) error {
+	return o.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "account_id"}, {Name: "hour"}},
+		UpdateAll: true,
+		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("excluded.collected_at >= lease_trend_points.collected_at")}},
+	}).Create(point).Error
+}
+
+func (o *ormImpl) ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error) {
+	var rows []model.LeaseTrendPoint
+	err := o.db.Where("account_id = ?", accountID).Order("hour DESC").Limit(720).Find(&rows).Error
+	slices.Reverse(rows)
+	return rows, err
 }
