@@ -1,7 +1,14 @@
 import { useState, useCallback } from 'react';
 import {
-  Box, Typography, Tabs, Tab, Button, Stack, CircularProgress,
-  Alert, Snackbar,
+  Box,
+  Typography,
+  Tabs,
+  Tab,
+  Button,
+  Stack,
+  CircularProgress,
+  Alert,
+  Snackbar,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -76,7 +83,9 @@ export default function RankingPage() {
 
   return (
     <Box>
-      <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>排行榜</Typography>
+      <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+        排行榜
+      </Typography>
 
       <Tabs value={tab} onChange={(_, v: number) => setTab(v)} sx={{ mb: 2 }}>
         <Tab label="套利排行" />
@@ -92,11 +101,16 @@ export default function RankingPage() {
           disabled={refreshing}
         >
           {refreshing
-            ? progress ? `刷新中 ${progress.current}/${progress.total}` : '刷新中...'
+            ? progress
+              ? `刷新中 ${progress.current}/${progress.total}`
+              : '刷新中...'
             : '刷新行情'}
         </Button>
-        <Button variant="outlined" startIcon={<SettingsIcon />}
-          onClick={() => setShowSettings(true)}>
+        <Button
+          variant="outlined"
+          startIcon={<SettingsIcon />}
+          onClick={() => setShowSettings(true)}
+        >
           设置
         </Button>
         <Typography variant="body2" color="text.secondary" sx={{ ml: 2 }}>
@@ -104,7 +118,9 @@ export default function RankingPage() {
         </Typography>
       </Stack>
 
-      {tab === 0 && <ArbitrageFilterBar filter={filter} onChange={(f) => setFilter({ ...f, page: 1 })} />}
+      {tab === 0 && (
+        <ArbitrageFilterBar filter={filter} onChange={(f) => setFilter({ ...f, page: 1 })} />
+      )}
 
       {isError && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -145,8 +161,12 @@ export default function RankingPage() {
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
       />
-      <Snackbar open={!!errorMsg} message={errorMsg} autoHideDuration={6000}
-        onClose={() => setErrorMsg(null)} />
+      <Snackbar
+        open={!!errorMsg}
+        message={errorMsg}
+        autoHideDuration={6000}
+        onClose={() => setErrorMsg(null)}
+      />
     </Box>
   );
 }

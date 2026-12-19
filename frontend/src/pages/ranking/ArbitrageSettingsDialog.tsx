@@ -1,7 +1,16 @@
 import { useState, useEffect } from 'react';
 import {
-  Dialog, DialogTitle, DialogContent, DialogActions,
-  Button, TextField, Box, Typography, Chip, Stack, Divider,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Button,
+  TextField,
+  Box,
+  Typography,
+  Chip,
+  Stack,
+  Divider,
   InputAdornment,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -56,7 +65,9 @@ export default function ArbitrageSettingsDialog({ open, config, onClose, onSave 
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ fontWeight: 600 }}>套利排行设置</DialogTitle>
       <DialogContent dividers>
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>饰品名称匹配</Typography>
+        <Typography variant="subtitle2" sx={{ mb: 1 }}>
+          饰品名称匹配
+        </Typography>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
           支持通配符 *，例如 *AK-47* 匹配所有 AK-47 皮肤。仅匹配的商品会被获取行情数据。
         </Typography>
@@ -67,9 +78,16 @@ export default function ArbitrageSettingsDialog({ open, config, onClose, onSave 
             placeholder="例: *爪子刀*"
             value={newRegex}
             onChange={(e) => setNewRegex(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') addRegex(); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') addRegex();
+            }}
           />
-          <Button variant="outlined" startIcon={<AddIcon />} onClick={addRegex} sx={{ flexShrink: 0 }}>
+          <Button
+            variant="outlined"
+            startIcon={<AddIcon />}
+            onClick={addRegex}
+            sx={{ flexShrink: 0 }}
+          >
             添加
           </Button>
         </Box>
@@ -78,13 +96,17 @@ export default function ArbitrageSettingsDialog({ open, config, onClose, onSave 
             <Chip key={i} label={r} size="small" onDelete={() => removeRegex(i)} />
           ))}
           {regexList.length === 0 && (
-            <Typography variant="caption" color="text.disabled">暂未添加任何匹配规则</Typography>
+            <Typography variant="caption" color="text.disabled">
+              暂未添加任何匹配规则
+            </Typography>
           )}
         </Box>
 
         <Divider sx={{ my: 2 }} />
 
-        <Typography variant="subtitle2" sx={{ mb: 1.5 }}>平台卖出手续费率 (%)</Typography>
+        <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+          平台卖出手续费率 (%)
+        </Typography>
         <Stack spacing={1.5}>
           {Object.entries(PLATFORM_LABELS).map(([key, label]) => (
             <TextField
@@ -102,7 +124,9 @@ export default function ArbitrageSettingsDialog({ open, config, onClose, onSave 
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>取消</Button>
-        <Button variant="contained" onClick={handleSave}>保存</Button>
+        <Button variant="contained" onClick={handleSave}>
+          保存
+        </Button>
       </DialogActions>
     </Dialog>
   );

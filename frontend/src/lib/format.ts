@@ -1,6 +1,7 @@
 export function formatCNY(cents: number | null | undefined): string {
   if (cents == null) return '¥ --';
-  if (cents < 0) return `-¥${(-cents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (cents < 0)
+    return `-¥${(-cents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const yuan = cents / 100;
   return `¥${yuan.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
