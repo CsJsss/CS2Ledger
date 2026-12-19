@@ -84,7 +84,7 @@ cs2-ledger/
 
 ### `pkg/utils/logfx` — 结构化日志
 
-基于 Go 标准库 `log/slog` + `tint` 彩色终端输出。提供 `Logger` 类型和 `WithComponent` 装饰器，允许每个服务拥有带组件标签的子 Logger。通过 Fx Module 提供。
+基于 Go 标准库 `log/slog` + `tint` 彩色终端输出。提供 `Logger` 类型和 `WithComponent` 装饰器，允许每个服务拥有带组件标签的子 Logger。默认同时写入 `logs/app.log`（Windows GUI 构建下 stderr 可能不可用，文件日志优先），支持按单文件大小、备份数量和保留天数轮转，可配置 gzip 压缩。通过 Fx Module 提供。
 
 ### `pkg/model` — 领域实体
 

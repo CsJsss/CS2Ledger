@@ -44,6 +44,8 @@ frontend/.env.*.local
 
 # Logs
 *.log
+*.log.gz
+logs/
 
 # Local debug output
 examples/output/

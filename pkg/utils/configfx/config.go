@@ -7,7 +7,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const DefaultAutoSyncMinutes = 30
+const (
+	DefaultAutoSyncMinutes = 30
+	DefaultLogPath         = "logs/app.log"
+	DefaultLogMaxSizeMB    = 10
+	DefaultLogMaxBackups   = 50
+	DefaultLogMaxAgeDays   = 90
+)
 
 type Config struct {
 	AutoSyncIntervalMin int       `yaml:"auto_sync_interval_min"`
@@ -18,8 +24,12 @@ type Config struct {
 }
 
 type LogConfig struct {
-	Level string `yaml:"level"`
-	Path  string `yaml:"path"`
+	Level      string `yaml:"level"`
+	Path       string `yaml:"path"`
+	MaxSizeMB  int    `yaml:"max_size_mb"`
+	MaxBackups int    `yaml:"max_backups"`
+	MaxAgeDays int    `yaml:"max_age_days"`
+	Compress   bool   `yaml:"compress"`
 }
 
 type DBConfig struct {
@@ -31,7 +41,14 @@ type DBConfig struct {
 func DefaultConfig() Config {
 	return Config{
 		AutoSyncIntervalMin: DefaultAutoSyncMinutes,
-		Log:                 LogConfig{Level: "info"},
+		Log: LogConfig{
+			Level:      "info",
+			Path:       DefaultLogPath,
+			MaxSizeMB:  DefaultLogMaxSizeMB,
+			MaxBackups: DefaultLogMaxBackups,
+			MaxAgeDays: DefaultLogMaxAgeDays,
+			Compress:   true,
+		},
 		DB: DBConfig{
 			DSN:         "file:data.db",
 			WALMode:     true,
@@ -58,6 +75,15 @@ func loadConfig(path string) (Config, error) {
 	}
 	if cfg.AutoSyncIntervalMin < 1 || cfg.AutoSyncIntervalMin > 1440 {
 		cfg.AutoSyncIntervalMin = DefaultAutoSyncMinutes
+	}
+	if cfg.Log.MaxSizeMB < 1 {
+		cfg.Log.MaxSizeMB = DefaultLogMaxSizeMB
+	}
+	if cfg.Log.MaxBackups < 1 {
+		cfg.Log.MaxBackups = DefaultLogMaxBackups
+	}
+	if cfg.Log.MaxAgeDays < 1 {
+		cfg.Log.MaxAgeDays = DefaultLogMaxAgeDays
 	}
 	return cfg, nil
 }
