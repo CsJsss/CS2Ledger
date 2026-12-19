@@ -1,12 +1,10 @@
-package main
+package orm
 
 import (
 	"database/sql"
 	"testing"
-	"testing/fstest"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
-	"github.com/CsJsss/CS2Ledger/pkg/orm"
 )
 
 func TestAutoSyncMigrationAndToggle(t *testing.T) {
@@ -20,30 +18,15 @@ func TestAutoSyncMigrationAndToggle(t *testing.T) {
 		}
 	}()
 	db.SetMaxOpenConns(1)
-	before := fstest.MapFS{}
-	entries, err := migrationsFS.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.Name() >= "007_" {
-			continue
-		}
-		name := "migrations/" + entry.Name()
-		data, err := migrationsFS.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before[name] = &fstest.MapFile{Data: data}
-	}
-	_, _, err = orm.NewORM(db, before)
+	files := repoFSForTest(t)
+	_, _, err = NewORM(db, migrationsBefore{files, "007_"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("INSERT INTO accounts(name,platform,cookie,created_at,updated_at) VALUES('old','buff','secret',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"); err != nil {
 		t.Fatal(err)
 	}
-	accounts, _, err := orm.NewORM(db, migrationsFS)
+	accounts, _, err := NewORM(db, files)
 	if err != nil {
 		t.Fatal(err)
 	}

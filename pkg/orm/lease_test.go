@@ -3,8 +3,6 @@ package orm
 import (
 	"database/sql"
 	"errors"
-	"io/fs"
-	"os"
 	"testing"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
@@ -349,31 +347,7 @@ func TestLeaseMigrationsApply(t *testing.T) {
 	}
 }
 
-// repoFS wraps the repo root so migration paths ("migrations/...") resolve.
-type repoFS struct{ fs.FS }
-
-func (r repoFS) ReadFile(name string) ([]byte, error)       { return fs.ReadFile(r.FS, name) }
-func (r repoFS) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(r.FS, name) }
-
-func repoFSForTest(t *testing.T) repoFS {
-	t.Helper()
-	return repoFS{os.DirFS("../..")}
-}
-
 func ptr[T any](v T) *T { return &v }
-
-type preLeaseFS struct{ repoFS }
-
-func (f preLeaseFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	entries, err := f.repoFS.ReadDir(name)
-	var old []fs.DirEntry
-	for _, e := range entries {
-		if e.Name() < "006_" {
-			old = append(old, e)
-		}
-	}
-	return old, err
-}
 
 func TestLeaseUpgradeFromGoodsPrices(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
@@ -383,7 +357,7 @@ func TestLeaseUpgradeFromGoodsPrices(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	files := repoFSForTest(t)
-	_, old, err := NewORM(db, preLeaseFS{files})
+	_, old, err := NewORM(db, migrationsBefore{files, "006_"})
 	if err != nil {
 		t.Fatal(err)
 	}
