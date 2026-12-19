@@ -3,6 +3,8 @@ SHELL = /usr/bin/env bash -o pipefail
 
 export CGO_ENABLED := 1
 
+WAILS_VERSION := v2.12.0
+
 ##@ General
 
 .PHONY: help
@@ -20,8 +22,8 @@ setup: install-wails ## Install all dev tools, dependencies, and git hooks.
 	cd frontend && npm ci
 
 .PHONY: install-wails
-install-wails: ## Install Wails CLI (optional, for wails dev / wails build).
-	go install github.com/wailsapp/wails/v2/cmd/wails@latest
+install-wails: ## Install the pinned Wails CLI (optional, for wails dev / wails build).
+	go install github.com/wailsapp/wails/v2/cmd/wails@$(WAILS_VERSION)
 
 ##@ Development
 
