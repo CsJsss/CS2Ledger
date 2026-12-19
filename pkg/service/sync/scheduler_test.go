@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,19 +29,28 @@ func scheduledAccounts() ([]model.Account, error) {
 
 func TestSchedulerIntervalChangeAndStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
 		var calls, events []uint
 		s := &Scheduler{list: scheduledAccounts, run: func(_ context.Context, id uint) (*SyncResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
 			calls = append(calls, id)
 			return &SyncResult{}, nil
 		}}
 		s.SetInterval(configfx.DefaultAutoSyncMinutes)
-		s.Start(t.Context(), func(id uint) { events = append(events, id) })
+		s.Start(t.Context(), func(id uint) {
+			mu.Lock()
+			defer mu.Unlock()
+			events = append(events, id)
+		})
 		defer s.Stop()
 		s.Start(t.Context(), nil)
 		check := func(after time.Duration, want ...uint) {
 			t.Helper()
 			time.Sleep(after)
 			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
 			if !slices.Equal(calls, want) || !slices.Equal(events, want) {
 				t.Fatalf("calls %v, events %v, want %v", calls, events, want)
 			}
