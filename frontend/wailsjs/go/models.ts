@@ -1391,6 +1391,8 @@ export namespace model {
 	    }
 	}
 	export class LeasePolicy {
+	    maxChangeBp: number;
+	    rentRatioOverrides: Record<string, number>;
 	    ID: number;
 	    // Go type: time
 	    CreatedAt: any;
@@ -1434,6 +1436,8 @@ export namespace model {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.maxChangeBp = source["maxChangeBp"];
+	        this.rentRatioOverrides = source["rentRatioOverrides"];
 	        this.ID = source["ID"];
 	        this.CreatedAt = this.convertValues(source["CreatedAt"], null);
 	        this.UpdatedAt = this.convertValues(source["UpdatedAt"], null);

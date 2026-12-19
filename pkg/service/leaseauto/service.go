@@ -341,7 +341,7 @@ func (s *service) SetLeasePaused(accountID uint, resourceKey, reason string, pau
 			t.NextCheckAt = 0
 		} else {
 			if t.PausedReason == manualOverrideReason {
-				// Explicit resume acknowledges the platform price. Keep daily limits and cooldown.
+				// Explicit resume acknowledges the platform price. Keep the cooldown.
 				t.LastConfirmedPrice = 0
 				t.LastConfirmedLongPrice = nil
 			}
@@ -633,6 +633,9 @@ func normalizeAndValidatePolicy(p *model.LeasePolicy) error {
 	if err := validateManagedActivation(*p); err != nil {
 		return err
 	}
+	if p.MaxChangeBP == 0 {
+		p.MaxChangeBP = DefaultPricingConfig().MaxChangeBP
+	}
 	if p.ScopeType == model.LeaseScopeAccount && p.LongLeaseDays == 0 {
 		p.LongLeaseDays = model.LeaseDefaultLongLeaseDays
 	}
@@ -668,6 +671,14 @@ func validatePolicy(p model.LeasePolicy) error {
 		}
 	}
 
+	if p.MaxChangeBP != 0 && !validPriceCutBP(p.MaxChangeBP) {
+		return errors.New("单次降价上限应为 1 至 50 的整数百分比")
+	}
+	for asset, bp := range p.RentRatioOverrides {
+		if asset == "" || strings.TrimSpace(asset) != asset || bp < 1 || bp > 10000 {
+			return errors.New("单件日租售比需要有效资产 ID 和万分之 1 至 10000 的下限")
+		}
+	}
 	if p.MinRentBP < 0 || p.MinRentBP > 10000 {
 		return errors.New("日租售比应在万分之 0 至 10000 之间")
 	}

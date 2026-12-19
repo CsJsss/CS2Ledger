@@ -13,6 +13,7 @@ import {
   SimulateLeaseOnce,
   ListLeaseAssets,
   SaveLeaseSettings,
+  SaveLeasePolicy,
   type model,
   SetLeasePaused,
 } from '../lib/wails';
@@ -41,6 +42,28 @@ export function useLeasePolicies(accountId: number | null) {
     queryFn: () => ListLeasePolicies(accountId!),
     enabled: !!accountId,
     staleTime: 60 * 1000,
+  });
+}
+
+export function useSaveRentRatio() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      policy,
+      assetId,
+      value,
+    }: {
+      policy: model.LeasePolicy;
+      assetId: string;
+      value: string;
+    }) => {
+      const ratios = { ...policy.rentRatioOverrides };
+      if (value === '') delete ratios[assetId];
+      else ratios[assetId] = Number(value);
+      return SaveLeasePolicy({ ...policy, rentRatioOverrides: ratios } as model.LeasePolicy);
+    },
+    onSuccess: (_, { policy }) =>
+      client.invalidateQueries({ queryKey: ['leasePolicies', policy.accountId] }),
   });
 }
 

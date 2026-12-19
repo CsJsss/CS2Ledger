@@ -700,12 +700,12 @@ func TestPlan_SuggestionsAndSkipReason(t *testing.T) {
 	snap.Listings = []platform.LeaseListing{listing("c-1", "a-1", "tpl-1", "AK-47 | Redline", platform.LeaseChannelZeroCD, 130, int64p(80))}
 	res, _ := newPlanner().Plan(snap, nil, []model.LeasePolicy{*accountPolicy(nil), *itemPolicy("a-1")}, newQuoteStub().set("tpl-1", 90, 98, 100, 102, 105).closure())
 	e := entryBy(t, res, "listing", "c-1")
-	// 短租 130→100 封顶到 117；长租 80→98 一步到位
+	// 短租 130→100 封顶到 111；长租 80→98 一步到位
 	if e.Action != "reprice" {
 		t.Fatalf("expected reprice for 130→100, got %v %q", e.Action, e.Reason)
 	}
-	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 117 {
-		t.Fatalf("expected capped short 117 present, got %v", e.SuggestedShortFen)
+	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 111 {
+		t.Fatalf("expected capped short 111 present, got %v", e.SuggestedShortFen)
 	}
 	if e.SuggestedLongFen == nil || *e.SuggestedLongFen != 98 {
 		t.Fatalf("expected raised long 98 present, got %v", e.SuggestedLongFen)
@@ -738,15 +738,15 @@ func TestPlan_CappedLongConverges(t *testing.T) {
 	snap.Listings = []platform.LeaseListing{listing("c-1", "a-1", "tpl-1", "AK-47 | Redline", platform.LeaseChannelZeroCD, 130, int64p(120))}
 	res, _ := newPlanner().Plan(snap, nil, []model.LeasePolicy{*accountPolicy(nil), *itemPolicy("a-1")}, newQuoteStub().set("tpl-1", 90, 98, 100, 102, 105).closure())
 	e := entryBy(t, res, "listing", "c-1")
-	// 短租 130→117 封顶、长租 120→108 封顶，且 long ≤ short
+	// 短租 130→111 封顶、长租 120→102 封顶，且 long ≤ short
 	if e.Action != "reprice" {
 		t.Fatalf("expected reprice, got %v %q", e.Action, e.Reason)
 	}
-	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 117 {
-		t.Fatalf("expected capped short 117, got %v", e.SuggestedShortFen)
+	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 111 {
+		t.Fatalf("expected capped short 111, got %v", e.SuggestedShortFen)
 	}
-	if e.SuggestedLongFen == nil || *e.SuggestedLongFen != 108 {
-		t.Fatalf("expected capped long 108, got %v", e.SuggestedLongFen)
+	if e.SuggestedLongFen == nil || *e.SuggestedLongFen != 102 {
+		t.Fatalf("expected capped long 102, got %v", e.SuggestedLongFen)
 	}
 }
 
@@ -1456,9 +1456,9 @@ func TestPlan_FreeRentTagExplicitCapField(t *testing.T) {
 		t.Fatalf("Plan: %v", err)
 	}
 	e := entryBy(t, res, "listing", "c-1")
-	// 60→50 降幅 16.7% 超 10% → 本轮封顶降至 54（逐步收敛，下一轮再降）；目标仍受平台封顶 50
-	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 54 {
-		t.Fatalf("expected capped step to 54 under platform cap, got %v", e.SuggestedShortFen)
+	// 60→50 降幅 16.7% 超 15% → 本轮封顶降至 51（逐步收敛，下一轮再降）；目标仍受平台封顶 50
+	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 51 {
+		t.Fatalf("expected capped step to 51 under platform cap, got %v", e.SuggestedShortFen)
 	}
 	if !strings.Contains(e.Reason, "本轮先降至") {
 		t.Fatalf("expected capped-downcut reason, got %q", e.Reason)
@@ -1800,5 +1800,44 @@ func TestLeaseTrendUsesPlatformSummary(t *testing.T) {
 		p.RentFen != 120 || p.ValueFen != 12345 ||
 		p.Permille == nil || *p.Permille != 1000*float64(120)/float64(12345) {
 		t.Fatalf("%+v", p)
+	}
+}
+
+func TestPlan_SameTemplateAssetRatiosAndRepeatedCuts(t *testing.T) {
+	snap := completeSnap()
+	for _, id := range []string{"a", "b"} {
+		l := listing("own-"+id, id, "tpl", "蝴蝶刀", platform.LeaseChannelZeroCD, 957, int64p(957))
+		l.ReferencePrice = 970000
+		snap.Listings = append(snap.Listings, l)
+	}
+	p := accountPolicy(nil)
+	p.MinRentBP = 8
+	p.RentRatioOverrides = map[string]int64{"a": 5}
+	q := newQuoteStub().set("tpl", 400, 401, 402, 403, 404)
+	policies := []model.LeasePolicy{*p, *itemPolicy("a"), *itemPolicy("b")}
+	prev := []model.LeaseTarget{{Kind: "listing", ExternalID: "own-a", FirstConfirmedPrice: 957, FirstConfirmedAt: nowMs - 1}}
+	for _, tc := range []struct{ current, limit, a, b int64 }{{957, 0, 814, 814}, {814, 1500, 692, 776}, {814, 500, 774, 776}, {500, 1500, 485, 776}} {
+		policies[0].MaxChangeBP = tc.limit
+		for i := range snap.Listings {
+			snap.Listings[i].ShortDailyRent = tc.current
+			snap.Listings[i].LongDailyRent = int64p(tc.current)
+		}
+		q.calls["tpl"] = 0
+		result, err := newPlanner().Plan(snap, prev, policies, q.closure())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []struct {
+			id           string
+			floor, price int64
+		}{{"a", 485, tc.a}, {"b", 776, tc.b}} {
+			e := entryBy(t, result, "listing", "own-"+want.id)
+			if e.RentFloorFen != want.floor || e.Action != "reprice" || *e.SuggestedShortFen != want.price || *e.SuggestedLongFen != want.price {
+				t.Fatalf("%+v want %+v got %+v", tc, want, e)
+			}
+		}
+		if q.calls["tpl"] != 1 {
+			t.Fatal("expected a single market fetch")
+		}
 	}
 }

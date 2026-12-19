@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { leaseauto } from '../../wailsjs/go/models';
-import { useLeaseRun } from '../hooks/useLease';
+import { leaseauto, model } from '../../wailsjs/go/models';
+import { useLeaseRun, useSaveRentRatio } from '../hooks/useLease';
 import * as wails from '../lib/wails';
 import RentalPage from '../pages/RentalPage';
 
@@ -166,4 +166,43 @@ it('shows the per-asset deposit and multiplier range', () => {
   expect(page).toContain('（单件）');
   expect(page).toContain('¥1,125.00 – ¥1,500.00');
   expect(page).toContain('报价无效；行情不可用');
+});
+
+it('saves and clears one asset ratio without changing other rules or running automation', async () => {
+  const client = new QueryClient();
+  const policy = model.LeasePolicy.createFrom({
+    accountId: 7,
+    revision: 3,
+    minRentBp: 8,
+    rentRatioOverrides: { b: 6 },
+  });
+  const save = vi.spyOn(wails, 'SaveLeasePolicy').mockResolvedValue(undefined);
+  const run = vi.spyOn(wails, 'RunLeaseOnce');
+  let change!: ReturnType<typeof useSaveRentRatio>['mutateAsync'];
+  function Control() {
+    change = useSaveRentRatio().mutateAsync;
+    return null;
+  }
+  try {
+    renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <Control />
+      </QueryClientProvider>,
+    );
+    await change({ policy, assetId: 'a', value: '5' });
+    expect(save.mock.calls[0][0]).toMatchObject({
+      accountId: 7,
+      revision: 3,
+      minRentBp: 8,
+      rentRatioOverrides: { a: 5, b: 6 },
+    });
+    expect(policy.rentRatioOverrides).toEqual({ b: 6 });
+    await change({ policy: save.mock.calls[0][0], assetId: 'a', value: '' });
+    expect(save.mock.calls[1][0].rentRatioOverrides).toEqual({ b: 6 });
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    client.clear();
+    save.mockRestore();
+    run.mockRestore();
+  }
 });

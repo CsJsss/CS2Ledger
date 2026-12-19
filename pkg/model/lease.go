@@ -53,6 +53,8 @@ type LeaseDepositOverride struct {
 // LeasePolicy holds per-account and per-scope automation policy.
 // account_id + scope_type + scope_id are jointly unique.
 type LeasePolicy struct {
+	MaxChangeBP        int64            `gorm:"not null;default:1500" json:"maxChangeBp"`
+	RentRatioOverrides map[string]int64 `gorm:"serializer:json" json:"rentRatioOverrides"` // 资产 ID → 日租售比下限（万分之）
 	gorm.Model
 	AccountID uint   `gorm:"not null" json:"accountId"`
 	ScopeType string `gorm:"not null" json:"scopeType"`

@@ -44,11 +44,12 @@ import {
   useLeasePreviewData,
   useLeaseRun,
   useSetLeasePaused,
+  useSaveRentRatio,
   useUrgeLeaseDelivery,
 } from '../hooks/useLease';
 import { useUIStore } from '../store/uiStore';
 import { formatCNY } from '../lib/format';
-import type { leaseauto } from '../lib/wails';
+import type { leaseauto, model } from '../lib/wails';
 import {
   GROUP_LABELS,
   actionItemLabel,
@@ -76,12 +77,54 @@ function rentText(raw: string) {
   }
 }
 
+function RentRatioInput({
+  policy,
+  assetId,
+  disabled,
+  save,
+}: {
+  policy: model.LeasePolicy;
+  assetId: string;
+  disabled: boolean;
+  save: (assetId: string, value: string) => void;
+}) {
+  const saved = String(policy.rentRatioOverrides?.[assetId] ?? '');
+  const [value, setValue] = useState(saved);
+  const invalid = value !== '' && (!/^[1-9]\d*$/.test(value) || Number(value) > 10000);
+  return (
+    <Box display="flex" alignItems="center">
+      <TextField
+        size="small"
+        sx={{ width: 100 }}
+        disabled={disabled}
+        value={value}
+        placeholder={policy.minRentBp ? '继承 ' + policy.minRentBp : '未设置'}
+        error={invalid}
+        helperText={invalid ? '填 1–10000' : undefined}
+        inputProps={{
+          inputMode: 'numeric',
+          'aria-label': '资产 ' + assetId + ' 日租售比下限（万分之）',
+        }}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      {value !== saved && (
+        <Button size="small" disabled={disabled || invalid} onClick={() => save(assetId, value)}>
+          {value ? '保存' : '恢复默认'}
+        </Button>
+      )}
+    </Box>
+  );
+}
+
 function entryColumns(
   onPause: (e: leaseauto.PlanEntry) => void,
   onUrge: (e: leaseauto.PlanEntry) => void,
   urgePending: boolean,
   urgedOrders: Set<string>,
   overridden: Set<string>,
+  policy: model.LeasePolicy | undefined,
+  ratioDisabled: boolean,
+  saveRatio: (assetId: string, value: string) => void,
 ): ColumnDef<leaseauto.PlanEntry>[] {
   return [
     { id: 'item', header: '饰品', accessorFn: (e) => e.ItemName },
@@ -178,6 +221,24 @@ function entryColumns(
       accessorFn: (e) => [e.Reason, e.PricingReason].filter(Boolean).join('；') || '—',
     },
     { id: 'nextCheck', header: '下次检查', accessorFn: (e) => msOrDash(e.NextCheckAt) },
+    {
+      id: 'rentRatio',
+      header: '单件日租售比（万分之）',
+      cell: ({ row }) => {
+        const id = row.original.AssetID;
+        return id && policy && row.original.DeliveryState !== 'sublet_pending' ? (
+          <RentRatioInput
+            key={id + ':' + (policy.rentRatioOverrides?.[id] ?? '')}
+            assetId={id}
+            policy={policy}
+            disabled={ratioDisabled}
+            save={saveRatio}
+          />
+        ) : (
+          '—'
+        );
+      },
+    },
     {
       id: 'pause',
       header: '托管',
@@ -339,6 +400,9 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
       },
     });
   };
+  const policy = policies.find((p) => p.scopeType === 'account' && p.scopeId === '');
+  const { mutate: saveRatio, isPending: savingRatio, error: ratioError } = useSaveRentRatio();
+  const ratioDisabled = savingRatio || !!pendingMode;
   const columns = useMemo(
     () =>
       entryColumns(
@@ -347,10 +411,23 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
         urgeMutation.isPending,
         urgedOrders,
         new Set(previewPolicy?.depositOverrides?.map((o) => o.assetId)),
+        policy,
+        ratioDisabled,
+        (assetId, value) => {
+          if (policy) saveRatio({ policy, assetId, value });
+        },
       ),
-    [previewPolicy, handleUrge, urgeMutation.isPending, urgedOrders],
+    [
+      previewPolicy,
+      handleUrge,
+      urgeMutation.isPending,
+      urgedOrders,
+      policy,
+      ratioDisabled,
+      saveRatio,
+    ],
   );
-  const policy = policies.find((p) => p.scopeType === 'account' && p.scopeId === '');
+
   const mode =
     policy?.mode === 'simulation' || policy?.mode === 'managed' ? policy.mode : 'preview';
   const run = RUN_MODES[mode];
@@ -475,7 +552,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                 {previewPolicy && (
                   <>
                     {' '}
-                    · 本轮日租售比下限{' '}
+                    · 本轮账号日租售比下限{' '}
                     {previewPolicy.minRentBp ? '万分之 ' + previewPolicy.minRentBp : '未设置'} ·
                     固定底价{' '}
                     {previewPolicy.minDailyRentFen
@@ -485,6 +562,11 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                   </>
                 )}
               </Typography>
+              <Typography display="block" variant="caption">
+                单件日租售比填 5
+                表示万分之五，清空并保存可恢复账号设置。修改从下一轮生效，当前快照保留本轮价格。
+              </Typography>
+              {ratioError && <Alert severity="error">{String(ratioError)}</Alert>}
               <Box>
                 <FormControlLabel
                   control={

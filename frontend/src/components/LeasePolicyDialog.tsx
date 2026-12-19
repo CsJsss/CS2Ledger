@@ -150,6 +150,7 @@ export default function LeasePolicyDialog({
   const { data: sourcePolicies } = useLeasePolicies(source);
   const [includeNames, setIncludeNames] = useState('');
   const [excludeNames, setExcludeNames] = useState('');
+  const [maxCut, setMaxCut] = useState('15');
   const [minRatio, setMinRatio] = useState('10');
   const [minYuan, setMinYuan] = useState('');
   const [maxYuan, setMaxYuan] = useState('');
@@ -189,6 +190,7 @@ export default function LeasePolicyDialog({
     setSource(0);
     setIncludeNames(accountPolicy?.includeNames ?? '');
     setExcludeNames(accountPolicy?.excludeNames ?? '');
+    setMaxCut(String((accountPolicy?.maxChangeBp || 1500) / 100));
     setMinRatio(String(accountPolicy?.minRentBp ?? 10));
     setMinYuan(fenToYuanText(accountPolicy?.minDailyRentFen));
     setMaxYuan(fenToYuanText(accountPolicy?.maxDailyRentFen));
@@ -267,6 +269,7 @@ export default function LeasePolicyDialog({
       return;
     }
     setError('');
+    setMaxCut(String((p.maxChangeBp || 1500) / 100));
     setMinRatio(String(p.minRentBp));
     setMinYuan(fenToYuanText(p.minDailyRentFen));
     setMaxYuan(fenToYuanText(p.maxDailyRentFen));
@@ -326,6 +329,10 @@ export default function LeasePolicyDialog({
     const coefficientBp = yuanToFenText(coefficient);
     if (coefficientBp == null || coefficientBp <= 0 || coefficientBp > 100000) {
       setError('价格系数应大于 0%，且不超过 1000%');
+      return;
+    }
+    if (!/^[1-9]\d?$/.test(maxCut) || Number(maxCut) > 50) {
+      setError('单次降价上限应为 1 至 50 的整数百分比');
       return;
     }
     if (!/^\d+$/.test(minRatio) || Number(minRatio) > 10000) {
@@ -415,6 +422,7 @@ export default function LeasePolicyDialog({
           pricingMode,
           coefficientBp,
           longLeaseDays: Number(longLeaseDays),
+          maxChangeBp: Number(maxCut) * 100,
           minRentBp: Number(minRatio),
           includeNames,
           excludeNames,
@@ -593,6 +601,14 @@ export default function LeasePolicyDialog({
             value={minRatio}
             onChange={(e) => setMinRatio(e.target.value)}
             helperText="例如填 10，参考价 2000 元时，短租和长租均不低于 2 元/天。0 表示关闭。"
+          />
+          <TextField
+            fullWidth
+            size="small"
+            label="单次降价上限（%）"
+            value={maxCut}
+            onChange={(e) => setMaxCut(e.target.value)}
+            helperText="填 1–50 的整数，默认 15。每次按当前租金计算，冷却结束后可继续降价，无单日累计限制。"
           />
           <details open={!!(accountPolicy?.minDailyRentFen || accountPolicy?.maxDailyRentFen)}>
             <summary>固定金额限制（可选）</summary>

@@ -175,22 +175,22 @@ func TestFilterQuotes_MissingCommodityID(t *testing.T) {
 
 func TestDecideReprice_SpecExample(t *testing.T) {
 	cfg := DefaultPricingConfig()
-	// 106 → 100 reprice; 101 → skip; 130 → capped downcut to 117
-	if d, _, desired := DecideReprice(106, 100, nil, 0, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 100 {
+	// 106 → 100 reprice; 101 → skip; 130 → capped downcut to 111
+	if d, _, desired := DecideReprice(106, 100, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 100 {
 		t.Fatalf("106→100: expected reprice to 100, got %v desired=%v", d, desired)
 	}
-	if d, reason, _ := DecideReprice(101, 100, nil, 0, 0, 0, cfg); d != RepriceSkip {
+	if d, reason, _ := DecideReprice(101, 100, 0, 0, cfg); d != RepriceSkip {
 		t.Fatalf("101→100: expected skip, got %v %q", d, reason)
 	}
-	if d, reason, desired := DecideReprice(130, 100, nil, 0, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 117 {
-		t.Fatalf("130→100: expected capped reprice to 117, got %v %q desired=%v", d, reason, desired)
+	if d, reason, desired := DecideReprice(130, 100, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 111 {
+		t.Fatalf("130→100: expected capped reprice to 111, got %v %q desired=%v", d, reason, desired)
 	}
 }
 
 func TestDecideReprice_Cooldown(t *testing.T) {
 	cfg := DefaultPricingConfig()
 	// last change 10 minutes ago, cooldown 30 minutes
-	d, _, _ := DecideReprice(106, 100, nil, 0, 10*60*1000, 10*60*1000, cfg)
+	d, _, _ := DecideReprice(106, 100, 10*60*1000, 10*60*1000, cfg)
 	if d != RepriceSkip {
 		t.Fatalf("expected skip in cooldown, got %v", d)
 	}
@@ -199,7 +199,7 @@ func TestDecideReprice_Cooldown(t *testing.T) {
 func TestDecideReprice_FractionalThreshold(t *testing.T) {
 	cfg := DefaultPricingConfig()
 	// 101→103: delta 2 fen, 2 fen / 101 fen = 1.98% < 2% → skip (比例低于阈值)
-	d, _, _ := DecideReprice(101, 103, nil, 0, 0, 0, cfg)
+	d, _, _ := DecideReprice(101, 103, 0, 0, cfg)
 	if d != RepriceSkip {
 		t.Fatalf("101→103: expected skip by fractional threshold, got %v", d)
 	}
@@ -211,81 +211,56 @@ func TestDecideReprice_RaiseOneShot(t *testing.T) {
 	cfg.MinQuotes = 1
 	cfg.SkipDeltaFen = 1
 	cfg.SkipDeltaBP = 0
-	// 71→154: +117% 涨价一步到位，豁免 10%/15%
-	if d, reason, desired := DecideReprice(71, 154, nil, 0, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 154 {
+	// 71→154: +111% 涨价一步到位，豁免 10%/15%
+	if d, reason, desired := DecideReprice(71, 154, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 154 {
 		t.Fatalf("71→154: expected one-shot raise to 154, got %v %q desired=%v", d, reason, desired)
 	}
-	// 当日首次确认价 71、累计 +117% 也豁免（15% 只约束降价）
-	first := &FirstConfirmed{Price: 71, At: 1}
-	if d, reason, desired := DecideReprice(71, 154, first, 0, 0, 1000, cfg); d != RepriceApply || desired == nil || *desired != 154 {
-		t.Fatalf("71→154 with first: expected one-shot raise, got %v %q desired=%v", d, reason, desired)
-	}
+
 }
 
 func TestDecideReprice_CappedDowncut(t *testing.T) {
 	cfg := DefaultPricingConfig()
-	d, reason, desired := DecideReprice(130, 100, nil, 0, 0, 0, cfg)
-	if d != RepriceApply || desired == nil || *desired != 117 {
-		t.Fatalf("130→100: expected capped reprice to 117, got %v %q desired=%v", d, reason, desired)
+	d, reason, desired := DecideReprice(130, 100, 0, 0, cfg)
+	if d != RepriceApply || desired == nil || *desired != 111 {
+		t.Fatalf("130→100: expected capped reprice to 111, got %v %q desired=%v", d, reason, desired)
 	}
 	if !strings.Contains(reason, "本轮先降至") {
 		t.Fatalf("expected capped reason, got %q", reason)
 	}
 }
 
-func TestDecideReprice_DailyCheckBeforeCap(t *testing.T) {
+func TestDecideReprice_ConsecutiveCuts(t *testing.T) {
 	cfg := DefaultPricingConfig()
-	dayStart := int64(0)
-	// 130→84 降幅 35% 超 10%，但当日累计 |84-100|=16% > 15% → 先转人工，不封顶
-	first := &FirstConfirmed{Price: 100, At: dayStart + 1}
-	if d, _, _ := DecideReprice(130, 84, first, dayStart, 0, 1000, cfg); d != RepriceManualReview {
-		t.Fatalf("130→84 with first 100: expected manual review before cap, got %v", d)
+	for _, tc := range []struct{ current, want int64 }{{10000, 8500}, {8500, 7225}, {957, 814}, {10, 9}} {
+		if d, reason, v := DecideReprice(tc.current, 1, 1, cfg.CooldownMs+1, cfg); d != RepriceApply || v == nil || *v != tc.want {
+			t.Fatalf("%d expected %d, got %v %s", tc.current, tc.want, v, reason)
+		}
 	}
-}
-
-func TestDecideReprice_CappedFloorBumps(t *testing.T) {
-	cfg := DefaultPricingConfig()
-	// 10→3: 10% 仅 1 分，低于步长/跳过阈值 → capAmt 抬到 2 → 8
-	if d, _, desired := DecideReprice(10, 3, nil, 0, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 8 {
-		t.Fatalf("10→3: expected capped reprice to 8, got %v desired=%v", d, desired)
+	cfg.MaxChangeBP = 500
+	if d, _, v := DecideReprice(957, 776, 0, 0, cfg); d != RepriceApply || v == nil || *v != 910 {
+		t.Fatal("expected 5% cap")
 	}
-	// 20→10: 10% 为 2 分 → 18
-	if d, _, desired := DecideReprice(20, 10, nil, 0, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 18 {
-		t.Fatalf("20→10: expected capped reprice to 18, got %v desired=%v", d, desired)
+	if d, _, _ := DecideReprice(10, 3, 0, 0, cfg); d != RepriceSkip {
+		t.Fatal("one fen exceeds 5%")
 	}
 }
 
 func TestDecideReprice_CappedMinClamp(t *testing.T) {
 	cfg := DefaultPricingConfig()
 	cfg.MinDailyRentFen = 12
-	// 13→5: capAmt 2 → 11，低于底价 12 → 12
-	if d, _, desired := DecideReprice(13, 5, nil, 0, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 12 {
+	// 13→5: capAmt 1 → 12，低于底价 12 → 12
+	if d, _, desired := DecideReprice(13, 5, 0, 0, cfg); d != RepriceApply || desired == nil || *desired != 12 {
 		t.Fatalf("13→5 min 12: expected capped reprice to 12, got %v desired=%v", d, desired)
-	}
-}
-
-func TestDecideReprice_CumulativeDay(t *testing.T) {
-	cfg := DefaultPricingConfig()
-	dayStart := int64(0)
-	// first confirmed today at 100; current 90, suggested 84 → |84-100|=16% > 15% → manual review
-	first := &FirstConfirmed{Price: 100, At: dayStart + 1}
-	if d, _, _ := DecideReprice(90, 84, first, dayStart, 0, 1000, cfg); d != RepriceManualReview {
-		t.Fatalf("expected manual review for cumulative drift, got %v", d)
-	}
-	// first confirmed before day start → not counted → small downcut applies
-	firstOld := &FirstConfirmed{Price: 100, At: dayStart - 1}
-	if d, _, desired := DecideReprice(90, 84, firstOld, dayStart, 0, 1000, cfg); d != RepriceApply || desired == nil || *desired != 84 {
-		t.Fatalf("expected apply to 84 for previous-day first price, got %v desired=%v", d, desired)
 	}
 }
 
 func TestDecideReprice_OverflowSafe(t *testing.T) {
 	cfg := DefaultPricingConfig()
 	// absurd current price must not overflow: delta*10000 overflows int64,
-	// 10% cap 计算退化 → 全量移动
-	d, _, desired := DecideReprice(1<<60, 1, nil, 0, 0, 0, cfg)
-	if d != RepriceApply || desired == nil || *desired != 1 {
-		t.Fatalf("expected overflow-safe apply to suggested, got %v desired=%v", d, desired)
+	// 15% cap remains in effect
+	d, _, desired := DecideReprice(1<<60, 1, 0, 0, cfg)
+	if d != RepriceApply || desired == nil || *desired != 979983278915819930 {
+		t.Fatalf("expected overflow-safe capped decrease, got %v desired=%v", d, desired)
 	}
 }
 
@@ -310,11 +285,11 @@ func TestLowestMinusOne(t *testing.T) {
 	}
 
 	// 现价 100 允许调 1 分（SkipDeltaFen=1 时 1 分不算小变动）
-	if d, _, _ := DecideReprice(100, 99, nil, 0, 0, 0, cfg); d != RepriceApply {
+	if d, _, _ := DecideReprice(100, 99, 0, 0, cfg); d != RepriceApply {
 		t.Fatalf("100→99: expected reprice (1 fen allowed), got %v", d)
 	}
 	// 现价 99 → 建议 99：0 分变动跳过
-	if d, _, _ := DecideReprice(99, 99, nil, 0, 0, 0, cfg); d != RepriceSkip {
+	if d, _, _ := DecideReprice(99, 99, 0, 0, cfg); d != RepriceSkip {
 		t.Fatalf("99→99: expected skip, got %v", d)
 	}
 
@@ -413,5 +388,17 @@ func TestReferencePriceDeposit(t *testing.T) {
 		if _, _, err := depositFromPrice(price, rule); err == nil {
 			t.Fatalf("invalid amount %d", price)
 		}
+	}
+}
+
+func TestDecideReprice_MaxCutBoundary(t *testing.T) {
+	cfg := DefaultPricingConfig()
+	cfg.MaxChangeBP = 5000
+	if d, _, v := DecideReprice(957, 100, 0, 0, cfg); d != RepriceApply || v == nil || *v != 479 {
+		t.Fatal("50% cut must round the resulting rent up to 479 fen")
+	}
+	cfg.MaxChangeBP = 5100
+	if d, _, v := DecideReprice(957, 100, 0, 0, cfg); d != RepriceSkip || v != nil {
+		t.Fatal("must skip a decrease with a saved limit above 50%")
 	}
 }
