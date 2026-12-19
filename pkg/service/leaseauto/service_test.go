@@ -1425,3 +1425,49 @@ func TestManagedPolicyKeepsSubletRepriceAuth(t *testing.T) {
 		t.Fatalf("managed sublet reprice auth must survive settings save: %+v", rows)
 	}
 }
+
+func TestRentRatioOverridePersistence(t *testing.T) {
+	svc, o := mkService(t, nil)
+	acc := mkAccount(o, platform.PlatformYoupin)
+	p := svcPolicies(acc)[0]
+	p.CycleMinutes = 30
+	if err := svc.SaveLeaseSettings(p, nil, []string{"a"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	read := func() model.LeasePolicy {
+		rows, err := svc.ListLeasePolicies(acc.ID)
+		if err != nil || len(rows) != 2 || accountPolicyOf(rows) == nil {
+			t.Fatalf("scopes: %+v %v", rows, err)
+		}
+		return *accountPolicyOf(rows)
+	}
+	p = read()
+	if p.MaxChangeBP != 1500 {
+		t.Fatal("default max cut")
+	}
+	p.MaxChangeBP = 500
+	p.RentRatioOverrides = map[string]int64{"a": 5}
+	if err := svc.SaveLeasePolicy(p); err != nil {
+		t.Fatal(err)
+	}
+	p = read()
+	if p.MaxChangeBP != 500 || p.RentRatioOverrides["a"] != 5 {
+		t.Fatalf("saved: %+v", p)
+	}
+	p.RentRatioOverrides["a"] = 0
+	if err := svc.SaveLeasePolicy(p); err == nil {
+		t.Fatal("accepted zero override")
+	}
+	delete(p.RentRatioOverrides, "a")
+	p.MaxChangeBP = 10100
+	if err := svc.SaveLeasePolicy(p); err == nil {
+		t.Fatal("accepted cut above 100%")
+	}
+	p.MaxChangeBP = 1500
+	if err := svc.SaveLeasePolicy(p); err != nil {
+		t.Fatal(err)
+	}
+	if len(read().RentRatioOverrides) != 0 {
+		t.Fatal("override not cleared")
+	}
+}

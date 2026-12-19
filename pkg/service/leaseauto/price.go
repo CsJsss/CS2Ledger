@@ -32,8 +32,7 @@ type PricingConfig struct {
 	CooldownMs                       int64  // 默认 30*60*1000
 	SkipDeltaFen                     int64  // 默认 2（lowest_minus_one 为 1）
 	SkipDeltaBP                      int64  // 默认 200 = 现价 2%（lowest_minus_one 为 0）
-	MaxChangeBP                      int64  // 默认 1000（单次 10%）
-	MaxDailyCumBP                    int64  // 默认 1500（当日累计 15%）
+	MaxChangeBP                      int64  // 默认 1500（单次降价 15%）
 }
 
 // DefaultPricingConfig returns the trial-run defaults from the design doc.
@@ -48,8 +47,7 @@ func DefaultPricingConfig() PricingConfig {
 		CooldownMs:    30 * 60 * 1000,
 		SkipDeltaFen:  2,
 		SkipDeltaBP:   200,
-		MaxChangeBP:   1000,
-		MaxDailyCumBP: 1500,
+		MaxChangeBP:   1500,
 	}
 }
 
@@ -257,27 +255,11 @@ type RepriceDecision string
 const (
 	RepriceApply        RepriceDecision = "reprice"       // 可调价（期望价见第三个返回值）
 	RepriceSkip         RepriceDecision = "skip"          // 冷却/变动过小
-	RepriceManualReview RepriceDecision = "manual_review" // 当日累计偏离超限，转人工
+	RepriceManualReview RepriceDecision = "manual_review" // 缺少长租数据等需人工确认
 )
 
-// FirstConfirmed is the day's first confirmed price for one field.
-type FirstConfirmed struct {
-	Price int64 // 分
-	At    int64 // unix ms
-}
-
-// DecideReprice applies protection rules to one field (short or long) and
-// returns the price to apply on RepriceApply (nil otherwise).
-// Order: cooldown → skip-delta (fen) → skip-rate (bp) → direction split:
-// raises apply in one shot (exempt from the 10%/15% caps); downcuts check
-// the cumulative-day drift against the first confirmed price (manual
-// review) first, then the single-change cap: moves within MaxChangeBP
-// apply directly, larger moves apply a capped step of at most MaxChangeBP
-// of the current price, floored at the platform step and the skip-delta
-// so convergence keeps progressing. Percentages are compared as
-// |delta|*10000 vs base*bp with overflow checks (never divide first).
-// dayStartAt is the policy-timezone start of the current day.
-func DecideReprice(current, suggested int64, first *FirstConfirmed, dayStartAt, lastChangeAt, now int64, cfg PricingConfig) (RepriceDecision, string, *int64) {
+// DecideReprice limits each decrease against the current confirmed rent.
+func DecideReprice(current, suggested, lastChangeAt, now int64, cfg PricingConfig) (RepriceDecision, string, *int64) {
 	if cfg.CooldownMs > 0 && lastChangeAt > 0 && now-lastChangeAt < cfg.CooldownMs {
 		return RepriceSkip, "冷却中", nil
 	}
@@ -294,39 +276,22 @@ func DecideReprice(current, suggested int64, first *FirstConfirmed, dayStartAt, 
 		return RepriceSkip, fmt.Sprintf("变动低于现价 %d%%", cfg.SkipDeltaBP/100), nil
 	}
 	if delta > 0 {
-		// 涨价一步到位：豁免单次 10% 与当日累计 15%
 		return RepriceApply, "", &suggested
 	}
-	// 降价：先查当日累计（转人工），再按单次上限封顶
-	if first != nil && first.Price > 0 && first.At >= dayStartAt {
-		if pctExceeds(suggested-first.Price, first.Price, cfg.MaxDailyCumBP) {
-			return RepriceManualReview, fmt.Sprintf("相对当日首次确认价累计偏离超过 %d%%", cfg.MaxDailyCumBP/100), nil
-		}
+	if cfg.MaxChangeBP <= 0 || cfg.MaxChangeBP > 10000 {
+		return RepriceSkip, "单次降价上限无效", nil
 	}
-	if !pctExceeds(absDelta, current, cfg.MaxChangeBP) {
+	// Round the discount down so even a one-fen move cannot exceed the cap.
+	capAmt := current/10000*cfg.MaxChangeBP + current%10000*cfg.MaxChangeBP/10000
+	if absDelta <= capAmt {
 		return RepriceApply, "", &suggested
 	}
-	var capAmt int64
-	if cfg.MaxChangeBP > 0 && current > math.MaxInt64/cfg.MaxChangeBP {
-		capAmt = absDelta // 溢出安全退化：全量移动
-	} else {
-		capAmt = current * cfg.MaxChangeBP / 10000
-	}
-	step := cfg.StepFen
-	if step <= 0 {
-		step = 1
-	}
-	if capAmt < step {
-		capAmt = step
-	}
-	if capAmt < cfg.SkipDeltaFen {
-		capAmt = cfg.SkipDeltaFen
+	step := max(int64(1), cfg.StepFen)
+	capAmt -= capAmt % step
+	if capAmt == 0 {
+		return RepriceSkip, "单次降价额度不足一个报价步长", nil
 	}
 	capped := current - capAmt
-	capped = roundToStep(capped, step)
-	if capped < suggested {
-		capped = suggested
-	}
 	if cfg.MinDailyRentFen > 0 && capped < cfg.MinDailyRentFen {
 		capped = cfg.MinDailyRentFen
 	}

@@ -235,8 +235,6 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		}
 	}
 
-	loc := policyLocation(acc)
-	dayStart := dayStartOf(now, loc)
 	cfg := pricingConfigOf(acc)
 	overrides := map[string]model.LeaseDepositOverride{}
 	if acc != nil {
@@ -330,20 +328,19 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 	}
 
 	// 同模板多件挂单：整组用模板级定价配置（忽略单件覆盖），共享同一建议价，
-	// 保证组内价格一致，避免自己压自己。
+	// 共享行情，按各自的参考价和比例计算底价。
 	groupByTpl := map[string][]int{}
 	for i := range recs {
 		groupByTpl[recs[i].l.TemplateID] = append(groupByTpl[recs[i].l.TemplateID], i)
 	}
-	groups := map[string]*listingGroup{}
+	groups := map[string]PricingConfig{}
+	skippedConfigs := map[int]PricingConfig{}
 	for tpl, idxs := range groupByTpl {
 		if len(idxs) < 2 {
 			continue
 		}
 		first := recs[idxs[0]].l
-		groups[tpl] = &listingGroup{
-			cfg: pricingConfigForChain(cfg, policies, TargetScope{Name: first.ItemName, AccountID: accountIDOr(acc), TemplateID: tpl, Category: first.Category}),
-		}
+		groups[tpl] = pricingConfigForChain(cfg, policies, TargetScope{Name: first.ItemName, AccountID: accountIDOr(acc), TemplateID: tpl, Category: first.Category})
 	}
 
 	for i := range recs {
@@ -387,7 +384,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		// 范围行可逐字段覆盖定价策略与上下限（免费租等平台限价品类），未设置则继承账号行
 		scopeCfg := pricingConfigForChain(cfg, policies, TargetScope{Name: l.ItemName, AccountID: acc.AccountID, AssetID: l.AssetID, TemplateID: l.TemplateID, Category: e.Category})
 		if gp, ok := groups[l.TemplateID]; ok {
-			scopeCfg = gp.cfg
+			scopeCfg = gp
 		}
 		// 免费租 tag：强制贴地策略并封顶平台上限（缺省 0.71）
 		if l.FreeRent {
@@ -443,13 +440,16 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 			e.PricingReason = pricingErr
 		}
 		if !l.MissingTerms() && pricingErr == "" && (!p.Executing || e.Reason == "" || estimateSublet) {
-			sug, reason := p.groupSuggest(groups[l.TemplateID], itemCfg, l.TemplateID, own, quoteFn)
+			sug, reason := p.suggest(itemCfg, platform.QuoteKey{TemplateID: l.TemplateID}, own, quoteFn)
 			if sug.OK {
 				e.SuggestedShortFen, e.SuggestedLongFen = &sug.Short, sug.Long
 				e.MarketLowShortFen, e.MarketLowLongFen = sug.LowShort, sug.LowLong
 				e.QuotedAt = sug.FetchedAt
 				if e.Reason == "" {
-					e.Action, e.Reason = p.decideListingReprice(&e, l, prevT, sug, itemCfg, dayStart, now)
+					e.Action, e.Reason = p.decideListingReprice(&e, l, prevT, sug, itemCfg, now)
+					if e.skipFamily {
+						skippedConfigs[i] = itemCfg
+					}
 				}
 			} else {
 				e.PricingReason = reason
@@ -477,12 +477,9 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		produced[targetKey("listing", l.CommodityID)] = true
 	}
 
-	// 组收敛：任一组员执行调价时，同模板其余「变动过小/冷却」的组员同步跟进，
-	// 保持组内同价。
-	for tpl, gp := range groups {
-		if len(groupByTpl[tpl]) < 2 || !gp.sugComputed || !gp.sugOK {
-			continue
-		}
+	// 组收敛：任一组员执行调价时，同模板其余「变动过小」的组员同步跟进，
+	// 仍按单件底价、冷却时间和降幅限制复核。
+	for tpl := range groups {
 		anyApply := false
 		for _, i := range groupByTpl[tpl] {
 			if res.Entries[i].Action == "reprice" {
@@ -498,14 +495,17 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 			if e.Action != "none" || !e.skipFamily {
 				continue
 			}
-			if e.CurrentShortFen != nil && gp.sug.Short == *e.CurrentShortFen {
-				continue // 已在组目标价
+			if e.SuggestedShortFen == nil || *e.SuggestedShortFen == recs[i].l.ShortDailyRent {
+				continue
 			}
-			e.Action = "reprice"
-			e.Reason = "组内价格对齐"
-			e.SuggestedShortFen = &gp.sug.Short
-			e.SuggestedLongFen = gp.sug.Long
-			e.PricingMode = gp.cfg.PricingMode
+			l := recs[i].l
+			c := skippedConfigs[i]
+			c.SkipDeltaFen, c.SkipDeltaBP = 1, 0
+			sug := suggestion{Short: *e.SuggestedShortFen, Long: e.SuggestedLongFen}
+			e.Action, e.Reason = p.decideListingReprice(e, l, prevByKey[targetKey("listing", l.CommodityID)], sug, c, now)
+			if e.Action == "reprice" && e.Reason == "" {
+				e.Reason = "组内价格对齐"
+			}
 		}
 	}
 
@@ -877,21 +877,12 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 // fields (executor uses them as desired), re-validating long ≤ short
 // afterwards. Capped-downcut reasons ride along on the reprice action.
 func (p *Planner) decideListingReprice(e *PlanEntry, l platform.LeaseListing, prevT *model.LeaseTarget,
-	sug suggestion, cfg PricingConfig, dayStart, now int64) (string, string) {
-
-	var firstShort, firstLong *FirstConfirmed
+	sug suggestion, cfg PricingConfig, now int64) (string, string) {
 	var lastChange int64
 	if prevT != nil {
-		if prevT.FirstConfirmedPrice > 0 {
-			firstShort = &FirstConfirmed{Price: prevT.FirstConfirmedPrice, At: prevT.FirstConfirmedAt}
-		}
-		if prevT.FirstConfirmedLongPrice != nil && *prevT.FirstConfirmedLongPrice > 0 {
-			firstLong = &FirstConfirmed{Price: *prevT.FirstConfirmedLongPrice, At: prevT.FirstConfirmedLongAt}
-		}
 		lastChange = prevT.LastPriceChangeAt
 	}
-
-	shortDec, shortReason, shortDesired := DecideReprice(l.ShortDailyRent, sug.Short, firstShort, dayStart, lastChange, now, cfg)
+	shortDec, shortReason, shortDesired := DecideReprice(l.ShortDailyRent, sug.Short, lastChange, now, cfg)
 	longDec, longReason := RepriceSkip, ""
 	var longDesired *int64
 	desiredShort, desiredLong := l.ShortDailyRent, (*int64)(nil)
@@ -906,7 +897,7 @@ func (p *Planner) decideListingReprice(e *PlanEntry, l platform.LeaseListing, pr
 		} else if sug.Long == nil {
 			longDec, longReason = RepriceManualReview, "长租建议缺失"
 		} else {
-			longDec, longReason, longDesired = DecideReprice(*l.LongDailyRent, *sug.Long, firstLong, dayStart, lastChange, now, cfg)
+			longDec, longReason, longDesired = DecideReprice(*l.LongDailyRent, *sug.Long, lastChange, now, cfg)
 			desiredLong = int64p(*l.LongDailyRent)
 		}
 	}
@@ -946,43 +937,17 @@ func (p *Planner) decideListingReprice(e *PlanEntry, l platform.LeaseListing, pr
 	e.SuggestedShortFen = &desiredShort
 	e.SuggestedLongFen = desiredLong
 	// 封顶降价的原因随 reprice 展示（其余 Apply 无原因）
+	if shortDec == RepriceApply && longDec == RepriceApply && shortReason != "" && shortReason == longReason {
+		return "reprice", "短租和长租" + shortReason
+	}
 	var parts []string
 	if shortDec == RepriceApply && shortReason != "" {
-		parts = append(parts, shortReason)
+		parts = append(parts, "短租"+shortReason)
 	}
 	if longDec == RepriceApply && longReason != "" {
-		parts = append(parts, longReason)
+		parts = append(parts, "长租"+longReason)
 	}
 	return "reprice", strings.Join(parts, "；")
-}
-
-// listingGroup carries shared pricing state for a template with multiple
-// listings: the template-level config and the single shared suggestion.
-type listingGroup struct {
-	cfg         PricingConfig
-	sug         suggestion
-	sugComputed bool
-	sugOK       bool
-}
-
-// groupSuggest returns the shared per-template suggestion (computed once)
-// when the listing belongs to a multi-member group; otherwise it suggests
-// per item as before.
-func (p *Planner) groupSuggest(gp *listingGroup, cfg PricingConfig, tpl string,
-	own map[string]bool, quoteFn func(platform.QuoteKey) ([]platform.Quote, bool)) (suggestion, string) {
-
-	if gp == nil {
-		return p.suggest(cfg, platform.QuoteKey{TemplateID: tpl}, own, quoteFn)
-	}
-	if !gp.sugComputed {
-		gp.sug, _ = p.suggest(gp.cfg, platform.QuoteKey{TemplateID: tpl}, own, quoteFn)
-		gp.sugOK = gp.sug.OK
-		gp.sugComputed = true
-	}
-	if !gp.sugOK {
-		return suggestion{}, "报价无效"
-	}
-	return gp.sug, ""
 }
 
 // suggestion is the per-market pricing result for one object.
@@ -1137,6 +1102,9 @@ func pricingConfigOf(acc *model.LeasePolicy) PricingConfig {
 	cfg = applyPricingModeDefaults(cfg, acc.PricingMode)
 	if acc.CoefficientBP > 0 {
 		cfg.CoefficientBP = acc.CoefficientBP
+	}
+	if acc.MaxChangeBP != 0 {
+		cfg.MaxChangeBP = acc.MaxChangeBP
 	}
 	cfg.MinDailyRentFen = acc.MinDailyRentFen
 	cfg.MaxDailyRentFen = acc.MaxDailyRentFen
@@ -1315,11 +1283,17 @@ func matchNames(rules, name string) bool {
 // Round up to the nearest fen so neither term undercuts the daily floor.
 func itemPricing(cfg PricingConfig, p *model.LeasePolicy, reference int64, e *PlanEntry) (PricingConfig, string) {
 	e.ReferenceFen = reference
-	if p != nil && p.MinRentBP != 0 {
+	var bp int64
+	if p != nil {
+		bp = p.MinRentBP
+		if override, ok := p.RentRatioOverrides[e.AssetID]; ok && e.AssetID != "" {
+			bp = override
+		}
+	}
+	if bp != 0 {
 		if reference <= 0 {
 			return cfg, "缺少平台参考价，无法计算租售比"
 		}
-		bp := p.MinRentBP
 		if bp < 0 || bp > 10000 {
 			return cfg, "日租售比无效"
 		}

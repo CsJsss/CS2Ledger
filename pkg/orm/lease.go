@@ -69,7 +69,12 @@ func (o *ormImpl) UpdateLeasePolicyWithRevision(p *model.LeasePolicy) error {
 	if err != nil {
 		return err
 	}
+	ratios, err := json.Marshal(p.RentRatioOverrides)
+	if err != nil {
+		return err
+	}
 	updates := map[string]any{
+		"max_change_bp": p.MaxChangeBP, "rent_ratio_overrides": string(ratios),
 		"deposit_min_bp": p.DepositMinBP, "deposit_max_bp": p.DepositMaxBP, "deposit_overrides": string(overrides),
 		"revision":            p.Revision + 1,
 		"mode":                p.Mode,
