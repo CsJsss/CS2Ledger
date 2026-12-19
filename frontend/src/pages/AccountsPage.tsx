@@ -125,21 +125,6 @@ export default function AccountsPage() {
         const acc = info.row.original;
         return (
           <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-            {acc.platform !== PLATFORM_CSQAQ && (
-              <FormControlLabel
-                sx={{ m: 0, whiteSpace: 'nowrap' }}
-                label={<Typography variant="body2">自动同步</Typography>}
-                control={
-                  <Switch
-                    size="small"
-                    checked={acc.autoSync}
-                    disabled={autoSync.isPending}
-                    onChange={(_, enabled) => autoSync.mutate({ id: acc.ID, enabled })}
-                    inputProps={{ 'aria-label': `${acc.name} 自动同步` }}
-                  />
-                }
-              />
-            )}
             {acc.platform === PLATFORM_CSQAQ ? (
               <Button
                 size="small"
@@ -178,6 +163,22 @@ export default function AccountsPage() {
             >
               删除
             </Button>
+            {acc.platform !== PLATFORM_CSQAQ && (
+              <FormControlLabel
+                labelPlacement="start"
+                sx={{ m: 0, whiteSpace: 'nowrap' }}
+                label={<Typography variant="body2">自动同步</Typography>}
+                control={
+                  <Switch
+                    size="small"
+                    checked={acc.autoSync}
+                    disabled={autoSync.isPending}
+                    onChange={(_, enabled) => autoSync.mutate({ id: acc.ID, enabled })}
+                    inputProps={{ 'aria-label': `${acc.name} 自动同步` }}
+                  />
+                }
+              />
+            )}
           </Box>
         );
       },
