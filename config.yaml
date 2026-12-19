@@ -3,7 +3,11 @@
 
 log:
   level: info # debug | info | warn | error
-  # path: "logs/app.log" # if set, logs are written to this file (as well as stderr)
+  path: "logs/app.log" # empty string disables file logging
+  max_size_mb: 10 # rotate when the log file reaches this size
+  max_backups: 50 # number of rotated files to keep
+  max_age_days: 90 # delete rotated files older than this many days
+  compress: true # gzip rotated files
 
 # db:
 #   dsn: "file:data.db"

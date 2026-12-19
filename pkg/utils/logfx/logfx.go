@@ -10,6 +10,7 @@ import (
 
 	"github.com/lmittmann/tint"
 	"go.uber.org/fx"
+	"gopkg.in/natefinch/lumberjack.v2"
 
 	"github.com/CsJsss/CS2Ledger/pkg/utils/configfx"
 )
@@ -25,16 +26,36 @@ func NewLogger(cfg configfx.Config) *Logger {
 		if err := os.MkdirAll(filepath.Dir(cfg.Log.Path), 0755); err != nil {
 			panic("logfx: failed to create log directory: " + err.Error())
 		}
-		f, err := os.OpenFile(cfg.Log.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-		if err != nil {
-			panic("logfx: failed to open log file: " + err.Error())
-		}
 		opts.NoColor = true
-		w = io.MultiWriter(os.Stderr, f)
+		file := &lumberjack.Logger{
+			Filename:   cfg.Log.Path,
+			MaxSize:    cfg.Log.MaxSizeMB,
+			MaxBackups: cfg.Log.MaxBackups,
+			MaxAge:     cfg.Log.MaxAgeDays,
+			Compress:   cfg.Log.Compress,
+			LocalTime:  true,
+		}
+		w = &fileAndConsoleWriter{file: file, console: os.Stderr}
 	}
 
 	handler := tint.NewHandler(w, opts)
 	return &Logger{slog.New(handler)}
+}
+
+// fileAndConsoleWriter always writes to the rotating file first. Console
+// output is best effort because Windows GUI builds have no valid stderr;
+// a failing stderr write must not drop the file log entry.
+type fileAndConsoleWriter struct {
+	file    io.Writer
+	console io.Writer
+}
+
+func (w *fileAndConsoleWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	if w.console != nil {
+		_, _ = w.console.Write(p)
+	}
+	return n, err
 }
 
 func parseLevel(s string) slog.Level {
