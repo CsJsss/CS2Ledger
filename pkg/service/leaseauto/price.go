@@ -258,6 +258,10 @@ const (
 	RepriceManualReview RepriceDecision = "manual_review" // 缺少长租数据等需人工确认
 )
 
+func validPriceCutBP(bp int64) bool {
+	return bp >= 100 && bp <= 5000 && bp%100 == 0
+}
+
 // DecideReprice limits each decrease against the current confirmed rent.
 func DecideReprice(current, suggested, lastChangeAt, now int64, cfg PricingConfig) (RepriceDecision, string, *int64) {
 	if cfg.CooldownMs > 0 && lastChangeAt > 0 && now-lastChangeAt < cfg.CooldownMs {
@@ -278,7 +282,7 @@ func DecideReprice(current, suggested, lastChangeAt, now int64, cfg PricingConfi
 	if delta > 0 {
 		return RepriceApply, "", &suggested
 	}
-	if cfg.MaxChangeBP <= 0 || cfg.MaxChangeBP > 10000 {
+	if !validPriceCutBP(cfg.MaxChangeBP) {
 		return RepriceSkip, "单次降价上限无效", nil
 	}
 	// Round the discount down so even a one-fen move cannot exceed the cap.

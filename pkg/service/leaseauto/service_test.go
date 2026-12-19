@@ -1459,11 +1459,11 @@ func TestRentRatioOverridePersistence(t *testing.T) {
 		t.Fatal("accepted zero override")
 	}
 	delete(p.RentRatioOverrides, "a")
-	p.MaxChangeBP = 10100
+	p.MaxChangeBP = 5100
 	if err := svc.SaveLeasePolicy(p); err == nil {
-		t.Fatal("accepted cut above 100%")
+		t.Fatal("accepted cut above 50%")
 	}
-	p.MaxChangeBP = 1500
+	p.MaxChangeBP = 5000
 	if err := svc.SaveLeasePolicy(p); err != nil {
 		t.Fatal(err)
 	}

@@ -390,3 +390,15 @@ func TestReferencePriceDeposit(t *testing.T) {
 		}
 	}
 }
+
+func TestDecideReprice_MaxCutBoundary(t *testing.T) {
+	cfg := DefaultPricingConfig()
+	cfg.MaxChangeBP = 5000
+	if d, _, v := DecideReprice(957, 100, 0, 0, cfg); d != RepriceApply || v == nil || *v != 479 {
+		t.Fatal("50% cut must round the resulting rent up to 479 fen")
+	}
+	cfg.MaxChangeBP = 5100
+	if d, _, v := DecideReprice(957, 100, 0, 0, cfg); d != RepriceSkip || v != nil {
+		t.Fatal("must skip a decrease with a saved limit above 50%")
+	}
+}

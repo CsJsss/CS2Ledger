@@ -331,8 +331,8 @@ export default function LeasePolicyDialog({
       setError('价格系数应大于 0%，且不超过 1000%');
       return;
     }
-    if (!/^[1-9]\d?$|^100$/.test(maxCut)) {
-      setError('单次降价上限应为 1 至 100 的整数百分比');
+    if (!/^[1-9]\d?$/.test(maxCut) || Number(maxCut) > 50) {
+      setError('单次降价上限应为 1 至 50 的整数百分比');
       return;
     }
     if (!/^\d+$/.test(minRatio) || Number(minRatio) > 10000) {
@@ -608,7 +608,7 @@ export default function LeasePolicyDialog({
             label="单次降价上限（%）"
             value={maxCut}
             onChange={(e) => setMaxCut(e.target.value)}
-            helperText="填 1–100 的整数，默认 15。每次按当前租金计算，冷却结束后可继续降价，无单日累计限制。"
+            helperText="填 1–50 的整数，默认 15。每次按当前租金计算，冷却结束后可继续降价，无单日累计限制。"
           />
           <details open={!!(accountPolicy?.minDailyRentFen || accountPolicy?.maxDailyRentFen)}>
             <summary>固定金额限制（可选）</summary>

@@ -671,8 +671,8 @@ func validatePolicy(p model.LeasePolicy) error {
 		}
 	}
 
-	if p.MaxChangeBP < 0 || p.MaxChangeBP > 10000 || p.MaxChangeBP%100 != 0 {
-		return errors.New("单次降价上限应为 1 至 100 的整数百分比")
+	if p.MaxChangeBP != 0 && !validPriceCutBP(p.MaxChangeBP) {
+		return errors.New("单次降价上限应为 1 至 50 的整数百分比")
 	}
 	for asset, bp := range p.RentRatioOverrides {
 		if asset == "" || strings.TrimSpace(asset) != asset || bp < 1 || bp > 10000 {
