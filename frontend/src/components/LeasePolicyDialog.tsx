@@ -140,7 +140,6 @@ export default function LeasePolicyDialog({
 
   const [enabled, setEnabled] = useState(false);
   const [mode, setMode] = useState('preview');
-  const [confirmManaged, setConfirmManaged] = useState(false);
   const [authList, setAuthList] = useState(false);
   const [authRepriceNormal, setAuthRepriceNormal] = useState(false);
   const [authRepriceSublet, setAuthRepriceSublet] = useState(false);
@@ -182,7 +181,6 @@ export default function LeasePolicyDialog({
     setEnabled(accountPolicy?.enabled ?? false);
     setAuthEnableSublet(accountPolicy?.authEnableSublet ?? false);
     setMode(accountPolicy?.mode || 'preview');
-    setConfirmManaged(false);
     setAuthList(accountPolicy?.authListNormal ?? false);
     setAuthRepriceNormal(accountPolicy?.authRepriceNormal ?? false);
     setAuthRepriceSublet(accountPolicy?.authRepriceSublet ?? false);
@@ -301,10 +299,6 @@ export default function LeasePolicyDialog({
 
   const handleSave = () => {
     setError('');
-    if (enabled && mode === 'managed' && !confirmManaged) {
-      setError('请先确认真实托管会向悠悠提交已授权的出租和转租操作。');
-      return;
-    }
     if (
       enabled &&
       mode === 'managed' &&
@@ -503,7 +497,6 @@ export default function LeasePolicyDialog({
           onChange={(e) => {
             if (e.target.value === 'managed' && mode !== 'managed') setRoundCap('50');
             setMode(e.target.value);
-            setConfirmManaged(false);
             if (e.target.value !== 'preview') setEnabled(true);
           }}
           sx={{ my: 1 }}
@@ -518,20 +511,11 @@ export default function LeasePolicyDialog({
               ? '保存后立即模拟，之后按周期读取真实库存、挂单、订单和所需行情。结果保存在操作历史。'
               : '策略已停用，保存后不会运行。'
             : mode === 'managed'
-              ? '保存后按周期真实提交已授权的普通出租上架、普通与转租挂单调价、开启 0CD 转租请求；受保护规则阻止的操作会记录在操作历史。'
+              ? enabled
+                ? '保存后将按周期自动向悠悠提交已授权的操作，无需逐次确认。手动点击「立即执行托管」时需再次确认。'
+                : '策略已停用，保存后不会运行。'
               : '只读预览，可手动查看建议。'}
         </FormHelperText>
-        {enabled && mode === 'managed' && (
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={confirmManaged}
-                onChange={(_, checked) => setConfirmManaged(checked)}
-              />
-            }
-            label="我确认保存后会真实提交已授权的出租和转租操作"
-          />
-        )}
         <Typography variant="subtitle2" sx={{ mb: 1 }}>
           自动化权限（默认全部关闭）
         </Typography>
