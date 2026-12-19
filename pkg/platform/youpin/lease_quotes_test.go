@@ -147,7 +147,7 @@ func TestQuotes_SkipsInvalidMoneyRow(t *testing.T) {
 func TestQuotes_LoginExpired(t *testing.T) {
 	f := newLeaseFixture(t, routeServer(
 		leaseRoute{path: quotePath, handler: func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, map[string]any{"Code": 84101, "Msg": "expired"})
+			writeJSON(w, map[string]any{"Code": apiCodeSessionExpired, "Msg": "expired"})
 		}},
 	))
 	_, err := f.client().Quotes(context.Background(), platform.QuoteKey{TemplateID: "tpl-1"})

@@ -18,10 +18,36 @@ type TargetScope struct {
 	Category   string
 }
 
+// templateScopeMatch reports whether one template scope row matches the
+// target. Numeric scope IDs are platform template IDs and match exactly;
+// other values are item-name rules (plain substrings or * wildcards), which
+// lets template/free-rent rows be authored as e.g. "M4A1消音版 | 渐变之色*".
+func templateScopeMatch(scopeID string, s TargetScope) (matched, exact bool) {
+	if s.TemplateID != "" && scopeID == s.TemplateID {
+		return true, true
+	}
+	if scopeID == "" || isDigits(scopeID) {
+		return false, false
+	}
+	return matchNames(scopeID, s.Name), false
+}
+
+func isDigits(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // ResolvePolicy resolves the effective policy: exclude > item > template >
 // category > account. An exclude hit returns ok=false with the exclude row.
 func ResolvePolicy(policies []model.LeasePolicy, s TargetScope) (model.LeasePolicy, string, bool) {
-	var excl, item, tpl, cat, acc *model.LeasePolicy
+	var excl, item, tpl, tplName, cat, acc *model.LeasePolicy
 	for i := range policies {
 		p := &policies[i]
 		if p.AccountID != s.AccountID && p.AccountID != 0 {
@@ -38,8 +64,12 @@ func ResolvePolicy(policies []model.LeasePolicy, s TargetScope) (model.LeasePoli
 				item = p
 			}
 		case model.LeaseScopeTemplate:
-			if s.TemplateID != "" && p.ScopeID == s.TemplateID {
-				tpl = p
+			if matched, exact := templateScopeMatch(p.ScopeID, s); matched {
+				if exact {
+					tpl = p
+				} else {
+					tplName = p
+				}
 			}
 		case model.LeaseScopeCategory:
 			if s.Category != "" && p.ScopeID == s.Category {
@@ -50,6 +80,9 @@ func ResolvePolicy(policies []model.LeasePolicy, s TargetScope) (model.LeasePoli
 				acc = p
 			}
 		}
+	}
+	if tpl == nil {
+		tpl = tplName
 	}
 	if acc != nil && matchNames(acc.ExcludeNames, s.Name) {
 		return *acc, model.LeaseScopeExclude, false
@@ -86,6 +119,7 @@ func accountPolicyOf(policies []model.LeasePolicy) *model.LeasePolicy {
 
 // PlanEntry is the per-object decision for one round.
 type PlanEntry struct {
+	EnableZeroCD      bool
 	DeliveryState     string // pending: explicit order status, check: missing listing without a matched order
 	ReferenceFen      int64
 	RentFloorFen      int64
@@ -150,6 +184,18 @@ func isManualPause(reason string) bool {
 }
 
 func targetKey(kind, ext string) string { return kind + ":" + ext }
+
+// optionalSourceComplete treats a missing key (older snapshots/tests) as
+// complete, while an explicit false keeps optional-source absence unknown.
+func optionalSourceComplete(complete map[platform.LeaseSource]bool, source platform.LeaseSource) bool {
+	if complete == nil {
+		return true
+	}
+	if v, ok := complete[source]; ok {
+		return v
+	}
+	return true
+}
 
 // Plan produces per-object entries and the target upsert set. quote is the
 // per-round quote source; identical QuoteKeys are only fetched once.
@@ -294,8 +340,9 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		if len(idxs) < 2 {
 			continue
 		}
+		first := recs[idxs[0]].l
 		groups[tpl] = &listingGroup{
-			cfg: pricingConfigForChain(cfg, policies, TargetScope{AccountID: accountIDOr(acc), TemplateID: tpl}),
+			cfg: pricingConfigForChain(cfg, policies, TargetScope{Name: first.ItemName, AccountID: accountIDOr(acc), TemplateID: tpl, Category: first.Category}),
 		}
 	}
 
@@ -304,7 +351,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		prevT := prevByKey[targetKey("listing", l.CommodityID)]
 
 		e := PlanEntry{
-			Kind: "listing", ExternalID: l.CommodityID,
+			Kind: "listing", ExternalID: l.CommodityID, Expiring: l.SoonDue, EnableZeroCD: acc.AuthEnableSublet,
 			ItemName: l.ItemName, AssetID: l.AssetID, TemplateID: l.TemplateID,
 			Category: l.Category, Channel: l.Channel,
 			CurrentShortFen: int64p(l.ShortDailyRent),
@@ -338,32 +385,34 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 
 		_, scope, matched := ResolvePolicy(policies, TargetScope{Name: l.ItemName, AccountID: acc.AccountID, AssetID: l.AssetID, TemplateID: l.TemplateID, Category: e.Category})
 		// 范围行可逐字段覆盖定价策略与上下限（免费租等平台限价品类），未设置则继承账号行
-		scopeCfg := pricingConfigForChain(cfg, policies, TargetScope{AccountID: acc.AccountID, AssetID: l.AssetID, TemplateID: l.TemplateID, Category: e.Category})
+		scopeCfg := pricingConfigForChain(cfg, policies, TargetScope{Name: l.ItemName, AccountID: acc.AccountID, AssetID: l.AssetID, TemplateID: l.TemplateID, Category: e.Category})
 		if gp, ok := groups[l.TemplateID]; ok {
 			scopeCfg = gp.cfg
 		}
-		itemCfg, pricingErr := itemPricing(scopeCfg, acc, l.ReferencePrice, &e)
 		// 免费租 tag：强制贴地策略并封顶平台上限（缺省 0.71）
 		if l.FreeRent {
 			capFen := l.PlatformMaxDailyRentFen
 			if capFen <= 0 {
 				capFen = model.LeaseFreeRentCapFen
 			}
-			itemCfg = applyPricingModeDefaults(itemCfg, LeasePricingLowestMinusOne)
-			if itemCfg.MaxDailyRentFen == 0 || itemCfg.MaxDailyRentFen > capFen {
-				itemCfg.MaxDailyRentFen = capFen
+			scopeCfg = applyPricingModeDefaults(scopeCfg, LeasePricingLowestMinusOne)
+			if scopeCfg.MaxDailyRentFen == 0 || scopeCfg.MaxDailyRentFen > capFen {
+				scopeCfg.MaxDailyRentFen = capFen
 			}
-			if pricingErr == "" && itemCfg.MinDailyRentFen > itemCfg.MaxDailyRentFen {
-				pricingErr = "免费租上限低于日租底价"
-			}
+			scopeCfg.ScopedMaxCap = true
+		}
+		itemCfg, pricingErr := itemPricing(scopeCfg, acc, l.ReferencePrice, &e)
+		if l.FreeRent && pricingErr == "" && itemCfg.MinDailyRentFen > itemCfg.MaxDailyRentFen {
+			pricingErr = "免费租上限低于日租底价"
 		}
 		e.PricingMode = itemCfg.PricingMode
 
-		// 转租挂单（zero_cd）由账号级「转租挂单自动调价」授权托管，范围命中即可；
-		// 普通历史挂单仍需单件策略明确选中。
+		// 转租挂单（zero_cd）与临期 0CD 挂单由账号级「转租挂单自动调价」授权托管，
+		// 范围命中即可；普通历史挂单仍需单件策略明确选中。
 		selected := matched && (scope == model.LeaseScopeItem ||
-			(scope != model.LeaseScopeAccount && (l.Channel == platform.LeaseChannelZeroCD || (prevT != nil && prevT.AutoListed && l.Channel == platform.LeaseChannelNormal))))
-		authorized := l.Channel == platform.LeaseChannelNormal && acc.AuthRepriceNormal || l.Channel == platform.LeaseChannelZeroCD && acc.AuthRepriceSublet
+			(scope != model.LeaseScopeAccount && (l.Channel == platform.LeaseChannelZeroCD || l.SoonDue || (prevT != nil && prevT.AutoListed && l.Channel == platform.LeaseChannelNormal))))
+		authorized := l.Channel == platform.LeaseChannelNormal && (acc.AuthRepriceNormal || (l.SoonDue && acc.AuthRepriceSublet)) ||
+			l.Channel == platform.LeaseChannelZeroCD && acc.AuthRepriceSublet
 		if !l.MissingTerms() && prevT != nil && prevT.LastConfirmedPrice > 0 && pauseReason == "" && (prevT.LastConfirmedPrice != l.ShortDailyRent || !platform.SameOptionalInt64(prevT.LastConfirmedLongPrice, l.LongDailyRent)) {
 			pauseReason = manualOverrideReason
 			e.PausedReason = pauseReason
@@ -565,6 +614,26 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		}
 
 		switch {
+		case o.SubletPendingDelivery:
+			e.DeliveryState = "sublet_pending"
+			e.Eligible = boolp(false)
+			eligible = e.Eligible
+			switch {
+			case !enabled:
+				e.Action, e.Reason = "none", "账号未开启"
+			case !complete[platform.LeaseSourceLeasedOut]:
+				e.Action, e.Reason = "none", "snapshot_incomplete:leased_out"
+			case isManualPause(pauseReason):
+				e.Action, e.Reason = "none", pauseReason
+			case scope == model.LeaseScopeExclude:
+				e.Action, e.Reason = "none", "已排除"
+			case prevT != nil && prevT.LastUrgeAt > 0 && now-prevT.LastUrgeAt < urgeIntervalOf(acc).Milliseconds():
+				e.Action, e.Reason = "none", "距上次催发货未满间隔"
+			case simulation:
+				e.Action, e.Reason = "urge_delivery", "仅模拟自动催发货"
+			default:
+				e.Action, e.Reason = "urge_delivery", "自动催发货"
+			}
 		case o.PendingDelivery:
 			e.DeliveryState = "pending"
 			e.Eligible = boolp(false)
@@ -630,7 +699,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 	// ---------------------------------------------------------------
 	const missingListing = "挂单消失，暂停重新上架" // persisted by earlier versions
 	removed := map[string]bool{}
-	if complete[platform.LeaseSourceListings] {
+	if complete[platform.LeaseSourceListings] && optionalSourceComplete(complete, platform.LeaseSourceSoonDue) {
 		for _, old := range prev {
 			if old.Kind == "listing" && old.PausedReason != "gone" && old.AssetID != "" && !produced[targetKey("listing", old.ExternalID)] && len(orderByAsset[old.AssetID]) == 0 && len(listingByAsset[old.AssetID]) == 0 {
 				removed[old.AssetID] = true
@@ -648,7 +717,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 			it.Category = category
 		}
 		e := PlanEntry{
-			Kind: "asset", ExternalID: it.AssetID,
+			Kind: "asset", EnableZeroCD: acc.AuthEnableSublet, ExternalID: it.AssetID,
 			ItemName: it.ItemName, AssetID: it.AssetID, TemplateID: it.TemplateID,
 			Category: category, PricingMode: cfg.PricingMode,
 			MaxDays: int64pOrNil(acc.MaxDays), CompensationType: acc.CompensationType,
@@ -669,7 +738,8 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 			}
 		}
 		e.PausedReason = pauseReason
-		itemCfg, pricingErr := itemPricing(cfg, acc, it.MarkPrice, &e)
+		scopeCfg := pricingConfigForChain(cfg, policies, TargetScope{Name: it.ItemName, AccountID: acc.AccountID, AssetID: it.AssetID, TemplateID: it.TemplateID, Category: category})
+		itemCfg, pricingErr := itemPricing(scopeCfg, acc, it.MarkPrice, &e)
 		occupied := len(listingByAsset[it.AssetID]) > 0 || len(orderByAsset[it.AssetID]) > 0
 
 		if e.DeliveryState == "check" {
@@ -686,6 +756,8 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 			e.Action, e.Reason = "none", "snapshot_incomplete:sublet"
 		} else if !complete[platform.LeaseSourceListings] {
 			e.Action, e.Reason = "none", "snapshot_incomplete:listings"
+		} else if !optionalSourceComplete(complete, platform.LeaseSourceSoonDue) {
+			e.Action, e.Reason = "none", "snapshot_incomplete:soon_due"
 		} else if occupied {
 			e.Action, e.Reason = "none", "已占用"
 		} else {
@@ -703,7 +775,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 				e.Action, e.Reason = "none", "未授权"
 			case pricingErr != "":
 				e.Action, e.Reason = "none", pricingErr
-			case itemCfg.MinDailyRentFen <= 0:
+			case itemCfg.MinDailyRentFen <= 0 && !itemCfg.ScopedMaxCap:
 				e.Action, e.Reason = "none", "请设置日租售比或固定底价"
 			case !termsOK(acc):
 				e.Action, e.Reason = "none", "缺少租期或赔付方式"
@@ -781,7 +853,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		}
 		switch pt.Kind {
 		case "listing":
-			if complete[platform.LeaseSourceListings] {
+			if complete[platform.LeaseSourceListings] && optionalSourceComplete(complete, platform.LeaseSourceSoonDue) {
 				pt.PausedReason = "gone"
 			}
 		case "order":
@@ -1092,6 +1164,7 @@ func applyScopePricing(cfg PricingConfig, scope *model.LeasePolicy) PricingConfi
 	}
 	if scope.MaxDailyRentFen > 0 {
 		cfg.MaxDailyRentFen = scope.MaxDailyRentFen
+		cfg.ScopedMaxCap = true
 	}
 	if scope.LongLeaseDays > 0 {
 		cfg.LongLeaseDays = scope.LongLeaseDays
@@ -1105,7 +1178,7 @@ func applyScopePricing(cfg PricingConfig, scope *model.LeasePolicy) PricingConfi
 // a template row switch a platform-capped class (e.g. 免费租 →
 // lowest_minus_one) while individual items can still override.
 func pricingConfigForChain(base PricingConfig, policies []model.LeasePolicy, s TargetScope) PricingConfig {
-	var item, tpl, cat *model.LeasePolicy
+	var item, tpl, tplName, cat *model.LeasePolicy
 	for i := range policies {
 		p := &policies[i]
 		if p.AccountID != s.AccountID && p.AccountID != 0 {
@@ -1117,14 +1190,21 @@ func pricingConfigForChain(base PricingConfig, policies []model.LeasePolicy, s T
 				item = p
 			}
 		case model.LeaseScopeTemplate:
-			if s.TemplateID != "" && p.ScopeID == s.TemplateID {
-				tpl = p
+			if matched, exact := templateScopeMatch(p.ScopeID, s); matched {
+				if exact {
+					tpl = p
+				} else {
+					tplName = p
+				}
 			}
 		case model.LeaseScopeCategory:
 			if s.Category != "" && p.ScopeID == s.Category {
 				cat = p
 			}
 		}
+	}
+	if tpl == nil {
+		tpl = tplName
 	}
 	cfg := base
 	cfg = applyScopePricing(cfg, cat)
@@ -1142,6 +1222,15 @@ func preserveConfirmedState(tgt *model.LeaseTarget, prev *model.LeaseTarget) {
 	tgt.FirstConfirmedLongPrice = prev.FirstConfirmedLongPrice
 	tgt.FirstConfirmedLongAt = prev.FirstConfirmedLongAt
 	tgt.LastPriceChangeAt = prev.LastPriceChangeAt
+	tgt.LastUrgeAt = prev.LastUrgeAt
+}
+
+func urgeIntervalOf(acc *model.LeasePolicy) time.Duration {
+	minutes := model.LeaseDefaultUrgeIntervalMin
+	if acc != nil && acc.UrgeIntervalMinutes > model.LeaseUrgeCooldownMinutes {
+		minutes = acc.UrgeIntervalMinutes
+	}
+	return time.Duration(minutes) * time.Minute
 }
 
 // policyLocation resolves the policy timezone, falling back to the model
@@ -1235,6 +1324,12 @@ func itemPricing(cfg PricingConfig, p *model.LeasePolicy, reference int64, e *Pl
 			return cfg, "日租售比无效"
 		}
 		floor := reference/10000*bp + (reference%10000*bp+9999)/10000
+		// A scoped cap (free-rent template or free-rent tag) is a platform
+		// ceiling and takes precedence over the account-level ratio floor;
+		// otherwise a capped class could never be priced.
+		if cfg.ScopedMaxCap && cfg.MaxDailyRentFen > 0 && floor > cfg.MaxDailyRentFen {
+			floor = 0
+		}
 		cfg.MinDailyRentFen = max(cfg.MinDailyRentFen, floor)
 	}
 	e.RentFloorFen = cfg.MinDailyRentFen

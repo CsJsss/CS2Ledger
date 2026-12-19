@@ -4,14 +4,18 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
+	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
 )
 
 const (
-	precheckPath = "/api/youpin/bff/new/commodity/commodity/change/price/v3/init/info"
-	repricePath  = "/api/commodity/Commodity/PriceChangeWithLeaseV2"
+	precheckPath  = "/api/youpin/bff/new/commodity/commodity/change/price/v3/init/info"
+	repricePath   = "/api/commodity/Commodity/PriceChangeWithLeaseV2"
+	urgeCheckPath = "/api/youpin/bff/order/lease/button/check"
+	urgePath      = "/api/youpin/bff/order/lease/urge/return"
 )
 
 func precheckRow(deposit string, canSell bool) map[string]any {
@@ -65,7 +69,7 @@ func TestRepricePrecheck_ModernMapUsesLiveListing(t *testing.T) {
 }
 
 func zeroCDRow() map[string]any {
-	return map[string]any{"zeroCDRentSwitch": 1, "pricingType": 1,
+	return map[string]any{"zeroCDRentSwitch": 1, "pricingType": 0,
 		"marketDynamicPricingMinCoefficient": "90",
 		"shortRentPrice":                     "0.71", "longRentPrice": "0.71", "needReNew": false}
 }
@@ -108,6 +112,7 @@ func TestReprice_ZeroCDAllowed(t *testing.T) {
 		}},
 		func(w http.ResponseWriter, r *http.Request) {
 			item := readBody(r)["Commoditys"].([]any)[0].(map[string]any)
+			checkInlineZeroCD(t, item, "90")
 			for _, key := range []string{"ZeroCDRentSwitch", "PricingType", "MarketDynamicPricingMinCoefficient", "ShortRentPrice", "LongRentPrice"} {
 				if _, ok := item[key]; ok {
 					t.Errorf("zero-CD reprice PUT must use standard fields only, got %s: %+v", key, item)
@@ -116,12 +121,132 @@ func TestReprice_ZeroCDAllowed(t *testing.T) {
 			writeJSON(w, map[string]any{"Code": 0, "Data": map[string]any{"Commoditys": []any{map[string]any{"CommodityId": 1, "IsSuccess": 1}}}})
 		})
 	terms, err := f.client().RepricePrecheckChannel(context.Background(), "1", platform.LeaseChannelZeroCD)
-	if err != nil || terms == nil {
+	if err != nil || terms == nil || terms.ZeroCD == nil || terms.ZeroCD.PricingType != 0 || terms.ZeroCD.PricingMinPercent != 90 {
 		t.Fatalf("0CD precheck: %+v %v", terms, err)
 	}
-	receipt, err := f.client().Reprice(context.Background(), platform.RepriceRequest{CommodityID: "1", Channel: platform.LeaseChannelZeroCD, DesiredShortFen: 99, Preserve: *terms, StrictPreserve: true})
+	receipt, err := f.client().Reprice(context.Background(), platform.RepriceRequest{ZeroCD: &platform.ListZeroCDConfig{PricingMinPercent: 95}, CommodityID: "1", Channel: platform.LeaseChannelZeroCD, DesiredShortFen: 99, Preserve: *terms, StrictPreserve: true})
 	if err != nil || receipt.Status != platform.ReceiptAccepted || *writes != 1 {
 		t.Fatalf("zero-CD reprice must be allowed: %+v %v writes=%d", receipt, err, *writes)
+	}
+}
+
+func TestReprice_ZeroCDDecimalCoefficientPreserved(t *testing.T) {
+	row := zeroCDRow()
+	row["marketDynamicPricingMinCoefficient"] = "90.0"
+	f, writes := zeroCDPrecheckFixture(t, map[string]any{
+		"zeroCDRentConfigMap": map[string]any{"1": row},
+	},
+		leaseRoute{path: zeroListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{listingRow("1", "asset-1", "tpl-1", "AK-47 | Redline", "1.00", "0.80", "12.34")}}})
+		}},
+		func(w http.ResponseWriter, r *http.Request) {
+			checkInlineZeroCD(t, readBody(r)["Commoditys"].([]any)[0].(map[string]any), "90")
+			writeJSON(w, map[string]any{"Code": 0, "Data": map[string]any{"Commoditys": []any{map[string]any{"CommodityId": 1, "IsSuccess": 1}}}})
+		})
+	terms, err := f.client().RepricePrecheckChannel(context.Background(), "1", platform.LeaseChannelZeroCD)
+	if err != nil || terms == nil || terms.ZeroCD == nil || terms.ZeroCD.PricingMinPercent != 90 {
+		t.Fatalf("decimal precheck: %+v %v", terms, err)
+	}
+	receipt, err := f.client().Reprice(context.Background(), platform.RepriceRequest{ZeroCD: &platform.ListZeroCDConfig{PricingMinPercent: 95}, CommodityID: "1", Channel: platform.LeaseChannelZeroCD, DesiredShortFen: 99, Preserve: *terms, StrictPreserve: true})
+	if err != nil || receipt.Status != platform.ReceiptAccepted || *writes != 1 {
+		t.Fatalf("decimal coefficient must be preserved: %+v %v writes=%d", receipt, err, *writes)
+	}
+}
+
+func TestReprice_ZeroCDCustomPricingSkipped(t *testing.T) {
+	row := map[string]any{
+		"zeroCDRentSwitch": 1, "pricingType": 1,
+		"marketDynamicPricingMinCoefficient": "90",
+		"shortRentPrice":                     "0.71", "longRentPrice": "0.71",
+		"needReNew": false,
+	}
+	for _, withConfig := range []bool{true, false} {
+		t.Run(map[bool]string{true: "inline config", false: "no inline config"}[withConfig], func(t *testing.T) {
+			f, writes := zeroCDPrecheckFixture(t, map[string]any{
+				"zeroCDRentConfigMap": map[string]any{"1": row},
+			},
+				leaseRoute{path: zeroListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{listingRow("1", "asset-1", "tpl-1", "AK-47 | Redline", "1.00", "0.80", "12.34")}}})
+				}},
+				func(w http.ResponseWriter, r *http.Request) {
+					t.Error("custom 0CD listing must not be repriced")
+					writeJSON(w, map[string]any{"Code": 0, "Data": map[string]any{"Commoditys": []any{map[string]any{"CommodityId": 1, "IsSuccess": 1}}}})
+				})
+			terms, err := f.client().RepricePrecheckChannel(context.Background(), "1", platform.LeaseChannelZeroCD)
+			if err != nil || terms == nil || terms.ZeroCD == nil || terms.ZeroCD.PricingType != 1 || !terms.ZeroCD.HasPricingType {
+				t.Fatalf("custom 0CD precheck: %+v %v", terms, err)
+			}
+			req := platform.RepriceRequest{CommodityID: "1", Channel: platform.LeaseChannelZeroCD, DesiredShortFen: 99, Preserve: *terms, StrictPreserve: true}
+			if withConfig {
+				req.ZeroCD = &platform.ListZeroCDConfig{PricingMinPercent: 95}
+			}
+			receipt, err := f.client().Reprice(context.Background(), req)
+			if err != nil || receipt.Status != platform.ReceiptRejected || *writes != 0 || len(receipt.Items) != 1 || receipt.Items[0].Reason != platform.ZeroCDCustomPricingReason {
+				t.Fatalf("custom 0CD listing must be skipped without writes: %+v %v writes=%d", receipt, err, *writes)
+			}
+		})
+	}
+}
+
+func TestReprice_ZeroCDMalformedConfigRejected(t *testing.T) {
+	cases := map[string]struct {
+		row  map[string]any
+		want string
+	}{
+		"missing coefficient": {
+			row:  map[string]any{"zeroCDRentSwitch": 0, "pricingType": 0},
+			want: "动态定价系数缺失",
+		},
+		"missing pricingType": {
+			row:  map[string]any{"zeroCDRentSwitch": 0, "marketDynamicPricingMinCoefficient": "90"},
+			want: "定价方式缺失",
+		},
+		"unsupported pricingType": {
+			row:  map[string]any{"zeroCDRentSwitch": 0, "pricingType": 2},
+			want: "定价方式不支持",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, writes := zeroCDPrecheckFixture(t, map[string]any{
+				"zeroCDRentConfigMap": map[string]any{"1": tc.row},
+			},
+				leaseRoute{path: zeroListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{listingRow("1", "asset-1", "tpl-1", "AK-47 | Redline", "1.00", "0.80", "12.34")}}})
+				}},
+				func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, map[string]any{"Code": 0, "Data": map[string]any{"Commoditys": []any{map[string]any{"CommodityId": 1, "IsSuccess": 1}}}})
+				})
+			terms, err := f.client().RepricePrecheckChannel(context.Background(), "1", platform.LeaseChannelZeroCD)
+			if err != nil || terms == nil {
+				t.Fatalf("precheck: %+v %v", terms, err)
+			}
+			receipt, err := f.client().Reprice(context.Background(), platform.RepriceRequest{ZeroCD: &platform.ListZeroCDConfig{PricingMinPercent: 95}, CommodityID: "1", Channel: platform.LeaseChannelZeroCD, DesiredShortFen: 99, Preserve: *terms, StrictPreserve: true})
+			if err != nil || receipt.Status != platform.ReceiptRejected || *writes != 0 {
+				t.Fatalf("malformed 0CD config must fail closed: %+v %v writes=%d", receipt, err, *writes)
+			}
+			if !strings.Contains(receipt.Items[0].Reason, tc.want) {
+				t.Fatalf("rejection reason %q must contain %q", receipt.Items[0].Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestReprice_ZeroCDChannelMissingConfigRejectedWithInline(t *testing.T) {
+	f, writes := zeroCDPrecheckFixture(t, nil,
+		leaseRoute{path: zeroListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{listingRow("1", "asset-1", "tpl-1", "AK-47 | Redline", "1.00", "0.80", "12.34")}}})
+		}},
+		func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"Code": 0, "Data": map[string]any{"Commoditys": []any{map[string]any{"CommodityId": 1, "IsSuccess": 1}}}})
+		})
+	terms, err := f.client().RepricePrecheckChannel(context.Background(), "1", platform.LeaseChannelZeroCD)
+	if err != nil || terms == nil {
+		t.Fatalf("precheck: %+v %v", terms, err)
+	}
+	receipt, err := f.client().Reprice(context.Background(), platform.RepriceRequest{ZeroCD: &platform.ListZeroCDConfig{PricingMinPercent: 95}, CommodityID: "1", Channel: platform.LeaseChannelZeroCD, DesiredShortFen: 99, Preserve: *terms, StrictPreserve: true})
+	if err != nil || receipt.Status != platform.ReceiptRejected || *writes != 0 {
+		t.Fatalf("missing 0CD config must not be replaced with 95: %+v %v writes=%d", receipt, err, *writes)
 	}
 }
 
@@ -482,7 +607,7 @@ const (
 	subletOpenPath = "/api/youpin/bff/order/sublet/open"
 )
 
-func TestListAsset_ZeroCDRejectedAfterGray(t *testing.T) {
+func TestListAsset_RejectInvalidZeroCD(t *testing.T) {
 	writes := 0
 	f := newLeaseFixture(t, routeServer(
 		leaseRoute{path: listAssetPath, handler: func(w http.ResponseWriter, r *http.Request) {
@@ -496,7 +621,7 @@ func TestListAsset_ZeroCDRejectedAfterGray(t *testing.T) {
 			DepositFen: 12345, MaxDays: 30, CompensationType: int64p(0), ZeroCD: cfg,
 		})
 		if err != nil || receipt.Status != platform.ReceiptRejected {
-			t.Fatalf("zero-CD listing must stay blocked after gray verification: %+v %v", receipt, err)
+			t.Fatalf("invalid zero-CD config must stay blocked: %+v %v", receipt, err)
 		}
 	}
 	if writes != 0 {
@@ -699,4 +824,171 @@ func TestRepriceSaleListingBlockedUntilVerified(t *testing.T) {
 	if err != nil || got.Status != platform.ReceiptRejected {
 		t.Fatalf("%+v %v", got, err)
 	}
+}
+
+func checkInlineZeroCD(t *testing.T, item map[string]any, wantCoefficient string) {
+	t.Helper()
+	cfg, _ := item["ZeroCDConfig"].(map[string]any)
+	if item["SupportZeroCD"] != float64(1) || cfg["PricingType"] != float64(0) || cfg["MinCoefficient"] != wantCoefficient {
+		t.Errorf("wrong 0CD payload: %+v", item)
+	}
+}
+
+func TestListAsset_InlineZeroCD(t *testing.T) {
+	f := newLeaseFixture(t, routeServer(leaseRoute{path: listAssetPath, handler: func(w http.ResponseWriter, r *http.Request) {
+		checkInlineZeroCD(t, readBody(r)["ItemInfos"].([]any)[0].(map[string]any), "95")
+		writeJSON(w, map[string]any{"Code": 0, "Data": []any{map[string]any{"AssetId": 123, "CommodityId": 456, "Status": 1}}})
+	}}))
+	receipt, err := f.client().ListAsset(t.Context(), platform.ListRequest{AssetID: "123", ShortFen: 100, DepositFen: 12345, MaxDays: 30, CompensationType: int64p(0), ZeroCD: &platform.ListZeroCDConfig{PricingMinPercent: 95}})
+	if err != nil || receipt.Status != platform.ReceiptAccepted {
+		t.Fatalf("%+v %v", receipt, err)
+	}
+}
+
+func urgeCheckRoute(handler func(w http.ResponseWriter, r *http.Request)) leaseRoute {
+	return leaseRoute{path: urgeCheckPath, handler: handler}
+}
+
+func TestUrgeDelivery_PayloadAndResult(t *testing.T) {
+	var body map[string]any
+	checked := false
+	f := newLeaseFixture(t, routeServer(
+		urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			if q.Get("type") != urgeButtonType || q.Get("orderId") != "123" {
+				t.Errorf("unexpected button check query: %v", r.URL.RawQuery)
+			}
+			checked = true
+			writeJSON(w, map[string]any{"code": 0, "msg": "成功", "data": nil})
+		}),
+		leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+			body = readBody(r)
+			writeJSON(w, map[string]any{"code": 0, "msg": "成功", "data": nil})
+		}},
+	))
+	receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+	if err != nil || receipt.Status != platform.ReceiptAccepted {
+		t.Fatalf("%+v %v", receipt, err)
+	}
+	if !checked {
+		t.Fatal("urge must check the platform button before posting")
+	}
+	if body["orderId"] != "123" || body["Sessionid"] == "" {
+		t.Fatalf("unexpected urge payload: %+v", body)
+	}
+}
+
+func TestUrgeDelivery_ButtonCheckBlocksWrite(t *testing.T) {
+	writes := 0
+	f := newLeaseFixture(t, routeServer(
+		urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 5001, "msg": "按钮不可用"})
+		}),
+		leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writes++
+			writeJSON(w, map[string]any{"code": 0})
+		}},
+	))
+	receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+	if err != nil || receipt.Status != platform.ReceiptRejected || receipt.Items[0].Reason == "" || writes != 0 {
+		t.Fatalf("button check must block write: %+v %v writes=%d", receipt, err, writes)
+	}
+}
+
+func TestUrgeDelivery_RejectedAndInvalid(t *testing.T) {
+	writes := 0
+	f := newLeaseFixture(t, routeServer(
+		urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": nil})
+		}),
+		leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writes++
+			writeJSON(w, map[string]any{"code": 5001, "msg": "订单状态异常"})
+		}},
+	))
+	receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+	if err != nil || receipt.Status != platform.ReceiptRejected || receipt.Items[0].Reason == "" {
+		t.Fatalf("expected platform rejection: %+v %v", receipt, err)
+	}
+	if receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "bad"}); err != nil || receipt.Status != platform.ReceiptRejected || writes != 1 {
+		t.Fatalf("invalid order must be rejected locally: %+v %v writes=%d", receipt, err, writes)
+	}
+}
+
+func TestUrgeDelivery_ErrorClassification(t *testing.T) {
+	t.Run("4xx is rejected", func(t *testing.T) {
+		f := newLeaseFixture(t, routeServer(
+			urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, map[string]any{"code": 0, "data": nil})
+			}),
+			leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				writeJSON(w, map[string]any{"Code": 5001, "Msg": "参数错误"})
+			}},
+		))
+		receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+		if err != nil || receipt.Status != platform.ReceiptRejected || !strings.Contains(receipt.Items[0].Reason, "参数错误") {
+			t.Fatalf("4xx must be rejected with message: %+v %v", receipt, err)
+		}
+	})
+	t.Run("session expired is rejected", func(t *testing.T) {
+		f := newLeaseFixture(t, routeServer(
+			urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, map[string]any{"code": 0, "data": nil})
+			}),
+			leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, map[string]any{"code": apiCodeSessionExpired, "msg": "登录失效"})
+			}},
+		))
+		receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+		if err != nil || receipt.Status != platform.ReceiptRejected || !strings.Contains(receipt.Items[0].Reason, "登录状态失效") {
+			t.Fatalf("session failure must be rejected: %+v %v", receipt, err)
+		}
+	})
+	t.Run("5xx is unknown", func(t *testing.T) {
+		f := newLeaseFixture(t, routeServer(
+			urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, map[string]any{"code": 0, "data": nil})
+			}),
+			leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+			}},
+		))
+		receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+		if err != nil || receipt.Status != platform.ReceiptUnknown {
+			t.Fatalf("5xx must be unknown: %+v %v", receipt, err)
+		}
+	})
+	t.Run("429 keeps cooldown detail", func(t *testing.T) {
+		f := newLeaseFixture(t, routeServer(
+			urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, map[string]any{"code": 0, "data": nil})
+			}),
+			leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(http.StatusTooManyRequests)
+			}},
+		))
+		c := New("rate-limit-token-for-urge-test", logfx.NewNop())
+		c.BaseURL = f.srv.URL
+		receipt, err := c.UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+		if err != nil || receipt.Status != platform.ReceiptRejected || !strings.Contains(receipt.Items[0].Reason, "请求过于频繁") {
+			t.Fatalf("429 must keep cooldown detail: %+v %v", receipt, err)
+		}
+	})
+	t.Run("3xx is rejected", func(t *testing.T) {
+		f := newLeaseFixture(t, routeServer(
+			urgeCheckRoute(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, map[string]any{"code": 0, "data": nil})
+			}),
+			leaseRoute{path: urgePath, handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", "/elsewhere")
+				w.WriteHeader(http.StatusFound)
+			}},
+		))
+		receipt, err := f.client().UrgeDelivery(t.Context(), platform.UrgeDeliveryRequest{OrderID: "123"})
+		if err != nil || receipt.Status != platform.ReceiptRejected {
+			t.Fatalf("3xx must be rejected: %+v %v", receipt, err)
+		}
+	})
 }

@@ -66,6 +66,7 @@ func NewTestORM() (ORMInterface, *GormDB, error) {
 		&model.LeasePolicy{},
 		&model.LeaseTarget{},
 		&model.LeaseAction{},
+		&model.LeaseTrendPoint{},
 	); err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, fmt.Errorf("orm: automigrate: %w", err)

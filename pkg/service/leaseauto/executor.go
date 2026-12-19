@@ -127,9 +127,24 @@ func (e *Executor) Execute(ctx context.Context, accountID uint, runID string,
 			if action != nil {
 				recorded = append(recorded, *action)
 			}
+		case "urge_delivery":
+			action, err := e.executeUrgeDelivery(ctx, acc, reader, writer, runID, entry)
+			if err != nil {
+				return recorded, err
+			}
+			if action != nil {
+				recorded = append(recorded, *action)
+			}
 		}
 	}
 	return recorded, nil
+}
+
+func (entry PlanEntry) zeroCDConfig() *platform.ListZeroCDConfig {
+	if !entry.EnableZeroCD {
+		return nil
+	}
+	return &platform.ListZeroCDConfig{PricingMinPercent: subletPricingMinPercent}
 }
 
 func (e *Executor) executeReprice(ctx context.Context, acc *model.Account, reader platform.LeaseReader,
@@ -143,7 +158,7 @@ func (e *Executor) executeReprice(ctx context.Context, acc *model.Account, reade
 	if desiredLong == nil {
 		desiredLong = entry.CurrentLongFen
 	}
-	desiredJSON := mustJSON(map[string]any{"short": entry.SuggestedShortFen, "long": desiredLong})
+	desiredJSON := mustJSON(map[string]any{"zeroCD": entry.EnableZeroCD, "short": entry.SuggestedShortFen, "long": desiredLong})
 
 	// 1. Claim：pending 插入，部分唯一索引拦截重复在途操作
 	action := &model.LeaseAction{
@@ -177,7 +192,7 @@ func (e *Executor) executeReprice(ctx context.Context, acc *model.Account, reade
 	}
 	preserve.CanSell = entry.CanSell
 
-	receipt, err := writer.Reprice(ctx, platform.RepriceRequest{
+	receipt, err := writer.Reprice(ctx, platform.RepriceRequest{ZeroCD: entry.zeroCDConfig(),
 		Channel: entry.Channel,
 		BeforeSubmit: func() error {
 			valid, err := e.authorized(action, entry)
@@ -210,7 +225,12 @@ func (e *Executor) executeListAsset(ctx context.Context, acc *model.Account, rea
 		return nil, nil
 	}
 	beforeJSON := mustJSON(map[string]any{"asset": entry.ExternalID})
-	desiredJSON := mustJSON(map[string]any{"short": entry.SuggestedShortFen, "long": entry.SuggestedLongFen, "deposit": entry.DepositFen, "maxDays": entry.MaxDays})
+	desired := map[string]any{"zeroCD": entry.EnableZeroCD, "short": entry.SuggestedShortFen, "long": entry.SuggestedLongFen, "deposit": entry.DepositFen, "maxDays": entry.MaxDays}
+	if cfg := entry.zeroCDConfig(); cfg != nil {
+		desired["zeroCDPricingType"] = cfg.PricingType
+		desired["zeroCDMinCoefficient"] = cfg.PricingMinPercent
+	}
+	desiredJSON := mustJSON(desired)
 
 	action := &model.LeaseAction{
 		ActionID: uuid.NewString(), RunID: runID,
@@ -232,7 +252,7 @@ func (e *Executor) executeListAsset(ctx context.Context, acc *model.Account, rea
 	} else if !ok {
 		return e.finishAction(action, "expired", "策略、授权或报价已失效")
 	}
-	req := platform.ListRequest{
+	req := platform.ListRequest{ZeroCD: entry.zeroCDConfig(),
 		AssetID: entry.ExternalID, ShortFen: *entry.SuggestedShortFen,
 		LongFen: entry.SuggestedLongFen, DepositFen: *entry.DepositFen,
 		BeforeSubmit: func() error {
@@ -296,6 +316,49 @@ func (e *Executor) executeEnableSublet(ctx context.Context, acc *model.Account, 
 		},
 	})
 	return e.finishSubmission(ctx, reader, action, receipt, err, nil, nil)
+}
+
+// executeUrgeDelivery sends the automatic delivery reminder for a sublet
+// order waiting on the previous renter, recording the attempt time so the
+// configured interval is respected across rounds and manual clicks.
+func (e *Executor) executeUrgeDelivery(ctx context.Context, acc *model.Account, reader platform.LeaseReader,
+	writer platform.LeaseWriter, runID string, entry PlanEntry) (*model.LeaseAction, error) {
+
+	action := &model.LeaseAction{
+		ActionID: uuid.NewString(), RunID: runID,
+		AccountID: acc.ID, ResourceKey: entry.ExternalID, ItemName: entry.ItemName, AssetID: entry.AssetID, PolicyRevision: entry.revision,
+		Operation: "urge_delivery", Status: "pending",
+		BeforeJSON:  mustJSON(map[string]any{"order": entry.ExternalID}),
+		DesiredJSON: mustJSON(map[string]any{"urge": true}),
+	}
+	if claimed, err := e.claimAction(action); err != nil {
+		return nil, err
+	} else if !claimed {
+		return nil, nil
+	}
+	urger, ok := writer.(platform.LeaseUrger)
+	if !ok {
+		return e.finishAction(action, "expired", "平台不支持催发货")
+	}
+	if reason := recheckLeaseEntry(ctx, reader, entry, false, e.now().UnixMilli()); reason != "" {
+		return e.finishAction(action, "expired", reason)
+	}
+	if ok, err := e.beginSend(action, entry); err != nil {
+		return nil, err
+	} else if !ok {
+		return e.finishAction(action, "expired", "策略、授权或报价已失效")
+	}
+	receipt, err := urger.UrgeDelivery(ctx, platform.UrgeDeliveryRequest{OrderID: entry.ExternalID})
+	recordAttempt := func(a *model.LeaseAction) {
+		if uerr := e.orm.UpdateLeaseTargetLastUrgeAt(a.AccountID, a.ResourceKey, e.now().UnixMilli()); uerr != nil && e.log != nil {
+			e.log.Warn("lease: update last urge failed", "account_id", a.AccountID, "order_id", a.ResourceKey, "err", uerr)
+		}
+	}
+	updated, finishErr := e.finishSubmission(ctx, reader, action, receipt, err, nil, recordAttempt)
+	if finishErr == nil && updated != nil && (updated.Status == "rejected" || updated.Status == "unknown") {
+		recordAttempt(updated)
+	}
+	return updated, finishErr
 }
 
 // confirmListingTarget marks the listing target as auto-listed once the new
@@ -394,9 +457,26 @@ func (e *Executor) finishSubmission(ctx context.Context, reader platform.LeaseRe
 	}
 	switch receipt.Status {
 	case platform.ReceiptRejected:
-		return e.finishAction(action, "rejected", receiptRejectReason(receipt))
+		updated, err := e.finishAction(action, "rejected", receiptRejectReason(receipt))
+		if err != nil {
+			return nil, err
+		}
+		if action.Operation == "reprice" && updated.Reason == platform.ZeroCDCustomPricingReason {
+			if err := e.orm.PauseLeaseTarget(action.AccountID, action.ResourceKey, updated.Reason); err != nil {
+				return nil, err
+			}
+		}
+		return updated, nil
 	case platform.ReceiptUnknown:
 		return e.finishAction(action, "unknown", "平台未确认结果")
+	}
+	if receipt.ZeroCD != nil {
+		var desired map[string]any
+		if json.Unmarshal([]byte(action.DesiredJSON), &desired) == nil {
+			desired["zeroCDPricingType"] = receipt.ZeroCD.PricingType
+			desired["zeroCDMinCoefficient"] = receipt.ZeroCD.PricingMinPercent
+			action.DesiredJSON = mustJSON(desired)
+		}
 	}
 	if onAccepted != nil {
 		onAccepted(action)
@@ -502,13 +582,53 @@ func (e *Executor) reconcileAction(ctx context.Context, reader platform.LeaseRea
 		return e.reconcileListAsset(ctx, reader, a)
 	case "enable_sublet":
 		return e.reconcileEnableSublet(ctx, reader, a)
+	case "urge_delivery":
+		return e.reconcileUrgeDelivery(a)
 	default:
 		return e.reconcileReprice(ctx, reader, a)
 	}
 }
 
+func (e *Executor) reconcileUrgeDelivery(a *model.LeaseAction) *model.LeaseAction {
+	if a.Status == "accepted" {
+		a.Status = "confirmed"
+		a.ConfirmedAt = e.now().UnixMilli()
+		a.Reason = ""
+		return a
+	}
+	a.Status = "unknown"
+	a.Reason = "催发货结果未知，请先在悠悠核对"
+	return a
+}
+
+func verifyZeroCD(ctx context.Context, reader platform.LeaseReader, state platform.LiveState,
+	wantType, wantCoefficient *int64) bool {
+	checker, ok := reader.(interface {
+		RepricePrecheckChannel(context.Context, string, platform.LeaseChannel) (*platform.RepriceTerms, error)
+	})
+	if !ok {
+		return false
+	}
+	terms, err := checker.RepricePrecheckChannel(ctx, state.CommodityID, state.Channel)
+	if err != nil || terms == nil || terms.ZeroCD == nil || terms.ZeroCD.Switch != 1 ||
+		!terms.ZeroCD.HasPricingType || !terms.ZeroCD.HasMinCoefficient ||
+		terms.ZeroCD.PricingType != 0 || terms.ZeroCD.PricingMinPercent <= 0 {
+		return false
+	}
+	if wantType != nil && *wantType != terms.ZeroCD.PricingType {
+		return false
+	}
+	if wantCoefficient != nil && *wantCoefficient != terms.ZeroCD.PricingMinPercent {
+		return false
+	}
+	return true
+}
+
 func (e *Executor) reconcileReprice(ctx context.Context, reader platform.LeaseReader, a *model.LeaseAction) *model.LeaseAction {
 	var before, desired struct {
+		ZeroCD                 bool
+		ZeroCDPricingType      *int64 `json:"zeroCDPricingType"`
+		ZeroCDMinCoefficient   *int64 `json:"zeroCDMinCoefficient"`
 		Short                  *int64 `json:"short"`
 		Long, Deposit, MaxDays *int64
 		CanSell                bool
@@ -528,6 +648,10 @@ func (e *Executor) reconcileReprice(ctx context.Context, reader platform.LeaseRe
 		a.Status, a.Reason = "rejected", manualOverrideReason
 		return a
 	case desired.Short != nil && state.ShortDailyRent == *desired.Short && platform.SameOptionalInt64(state.LongDailyRent, desired.Long):
+		if desired.ZeroCD && !verifyZeroCD(ctx, reader, state, desired.ZeroCDPricingType, desired.ZeroCDMinCoefficient) {
+			a.Status, a.Reason = "unknown", "0CD 开关或定价系数尚未确认"
+			return a
+		}
 		a.Reason = ""
 		a.Status = "confirmed"
 		a.ConfirmedAt = e.now().UnixMilli()
@@ -557,7 +681,12 @@ func (e *Executor) reconcileListAsset(ctx context.Context, reader platform.Lease
 		a.Reason = "挂单尚未出现"
 		return a
 	}
-	var desired struct{ Short, Long, Deposit, MaxDays *int64 }
+	var desired struct {
+		ZeroCD                        bool
+		ZeroCDPricingType             *int64 `json:"zeroCDPricingType"`
+		ZeroCDMinCoefficient          *int64 `json:"zeroCDMinCoefficient"`
+		Short, Long, Deposit, MaxDays *int64
+	}
 	if json.Unmarshal([]byte(a.DesiredJSON), &desired) != nil || desired.Short == nil || state.ShortDailyRent != *desired.Short || !platform.SameOptionalInt64(state.LongDailyRent, desired.Long) || !termsMatch(state, desired.Deposit, desired.MaxDays, false) || state.Channel != platform.LeaseChannelNormal {
 		a.Status, a.Reason = "unknown", "挂单条款尚未确认"
 		return a
@@ -566,6 +695,10 @@ func (e *Executor) reconcileListAsset(ctx context.Context, reader platform.Lease
 	if expected != "" && state.CommodityID != expected {
 		a.Status = "unknown"
 		a.Reason = "商品 ID 与资产不匹配，转人工核对"
+		return a
+	}
+	if desired.ZeroCD && !verifyZeroCD(ctx, reader, state, desired.ZeroCDPricingType, desired.ZeroCDMinCoefficient) {
+		a.Status, a.Reason = "unknown", "0CD 开关或定价系数尚未确认"
 		return a
 	}
 	a.Status = "confirmed"
@@ -695,6 +828,9 @@ func (e *Executor) authorized(a *model.LeaseAction, entry PlanEntry) (bool, erro
 	if p == nil || p.Revision != a.PolicyRevision || !accountManaged(policies) {
 		return false, nil
 	}
+	if entry.EnableZeroCD && !p.AuthEnableSublet {
+		return false, nil
+	}
 	switch entry.Action {
 	case "list_asset":
 		if !p.AuthListNormal {
@@ -704,14 +840,16 @@ func (e *Executor) authorized(a *model.LeaseAction, entry PlanEntry) (bool, erro
 		if !p.AuthEnableSublet {
 			return false, nil
 		}
+	case "urge_delivery":
+		// Automatic under managed mode; no extra permission bit.
 	case "reprice":
-		normalOK := entry.Channel == platform.LeaseChannelNormal && p.AuthRepriceNormal
+		normalOK := entry.Channel == platform.LeaseChannelNormal && (p.AuthRepriceNormal || (entry.Expiring && p.AuthRepriceSublet))
 		subletOK := entry.Channel == platform.LeaseChannelZeroCD && p.AuthRepriceSublet
 		if !normalOK && !subletOK {
 			return false, nil
 		}
 	}
-	if entry.Action != "enable_sublet" {
+	if entry.Action != "enable_sublet" && entry.Action != "urge_delivery" {
 		age := e.now().UnixMilli() - entry.QuotedAt
 		if entry.QuotedAt <= 0 || age < 0 || age > DefaultPricingConfig().QuoteMaxAgeMs {
 			return false, nil
@@ -729,7 +867,7 @@ func recheckLeaseEntry(ctx context.Context, reader platform.LeaseReader, entry P
 		if err != nil || !state.Found || !state.SourceComplete {
 			return "发送前复查失败或来源不完整"
 		}
-		if state.ShortDailyRent != *entry.CurrentShortFen || !platform.SameOptionalInt64(state.LongDailyRent, entry.CurrentLongFen) || !termsMatch(state, entry.DepositFen, entry.MaxDays, entry.CanSell) || (entry.AssetID != "" && (state.AssetID != entry.AssetID || state.Channel != entry.Channel)) {
+		if (entry.Expiring && !state.SoonDue) || state.ShortDailyRent != *entry.CurrentShortFen || !platform.SameOptionalInt64(state.LongDailyRent, entry.CurrentLongFen) || !termsMatch(state, entry.DepositFen, entry.MaxDays, entry.CanSell) || (entry.AssetID != "" && (state.AssetID != entry.AssetID || state.Channel != entry.Channel)) {
 			return "状态已变化"
 		}
 
@@ -804,6 +942,25 @@ func recheckLeaseEntry(ctx context.Context, reader platform.LeaseReader, entry P
 		if !snap.Complete[platform.LeaseSourceLeasedOut] || !snap.Complete[platform.LeaseSourceSublet] {
 			return "快照不完整"
 		}
+
+	case "urge_delivery":
+		snap, err := reader.OrderSnapshot(ctx)
+		if err != nil {
+			return "订单复查失败"
+		}
+		if !snap.Complete[platform.LeaseSourceLeasedOut] {
+			return "订单来源不完整"
+		}
+		for _, o := range snap.LeasedOut {
+			if o.OrderID != entry.ExternalID {
+				continue
+			}
+			if !o.SubletPendingDelivery {
+				return "订单当前不是待老租客发货状态"
+			}
+			return ""
+		}
+		return "订单不存在或已结束"
 
 	default:
 		return "未知操作"

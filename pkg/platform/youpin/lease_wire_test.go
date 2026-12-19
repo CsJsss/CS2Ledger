@@ -91,7 +91,7 @@ func TestLeaseOrder429StopsAndCoolsDownAcrossClients(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}}))
 	for range 2 {
-		_, complete, err := f.client().fetchLeasedOut(context.Background())
+		_, _, complete, err := f.client().fetchLeasedOut(context.Background())
 		if complete || err == nil || !strings.Contains(err.Error(), "HTTP 429") {
 			t.Fatalf("complete=%t, err=%v", complete, err)
 		}
@@ -244,7 +244,7 @@ func TestPendingLeaseDelivery(t *testing.T) {
 			leasedOutRow("124", "租赁中", 12345),
 		}}})
 	}}))
-	rows, ok, err := f.client().fetchLeasedOut(t.Context())
+	rows, _, ok, err := f.client().fetchLeasedOut(t.Context())
 	if err != nil || !ok || len(rows) != 2 || !rows[0].PendingDelivery || rows[0].AssetID != "10000000002" || rows[1].PendingDelivery {
 		t.Fatalf("rows %+v err %v", rows, err)
 	}

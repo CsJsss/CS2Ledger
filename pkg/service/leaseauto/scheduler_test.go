@@ -142,6 +142,10 @@ func (m *mockSvc) GetLeaseIncome(accountID uint, fromMs, toMs int64) (*LeaseInco
 	return nil, nil
 }
 
+func (m *mockSvc) GetLeaseActiveAnalysis(ctx context.Context, accountID uint) (*LeaseActiveAnalysis, error) {
+	return nil, nil
+}
+
 func (m *mockSvc) ListLeasePolicies(accountID uint) ([]model.LeasePolicy, error) {
 	return nil, nil
 }
@@ -162,6 +166,14 @@ func (m *mockSvc) SaveLeaseSettings(p model.LeasePolicy, categories, items, excl
 
 func (m *mockSvc) ListLeaseActions(accountID uint, limit int) ([]model.LeaseAction, error) {
 	return nil, nil
+}
+
+func (m *mockSvc) ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error) {
+	return nil, nil
+}
+
+func (m *mockSvc) UrgeLeaseDelivery(ctx context.Context, accountID uint, orderID string) error {
+	return nil
 }
 
 func (m *mockSvc) counts() (int, int) {

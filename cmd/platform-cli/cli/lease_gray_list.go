@@ -33,8 +33,8 @@ func init() {
 	f.Int64Var(&grayListDeposit, "deposit-fen", 0, "Exact deposit")
 	f.Int64Var(&grayListDays, "max-days", 0, "Exact maximum lease days")
 	f.Int64Var(&grayListComp, "compensation-type", 0, "Exact platform compensation code")
-	f.Int64Var(&grayListZeroPricingType, "zero-cd-pricing-type", -1, "0CD pricing type (0 custom / 1 dynamic); -1 = plain listing")
-	f.Int64Var(&grayListZeroPercent, "zero-cd-percent", 0, "0CD dynamic pricing minimum percent (1..100, required when pricing type is 1)")
+	f.Int64Var(&grayListZeroPricingType, "zero-cd-pricing-type", -1, "0CD pricing type (0 dynamic); -1 = plain listing")
+	f.Int64Var(&grayListZeroPercent, "zero-cd-percent", 0, "0CD dynamic pricing minimum percent (1..100, required when pricing type is 0)")
 	f.StringVar(&grayListItemName, "item-name", "", "Exact inventory item name of the target asset (whitelist check)")
 	f.BoolVar(&grayListExecute, "execute", false, "Permit one real platform write")
 	f.StringVar(&grayListConfirm, "confirm", "", "Repeat asset ID to confirm")
@@ -59,10 +59,10 @@ func runLeaseGrayList(cmd *cobra.Command, args []string) error {
 	if grayListItemName == "" {
 		return fmt.Errorf("必须提供 --item-name 与库存名称精确匹配")
 	}
-	if grayListZeroPricingType != -1 && grayListZeroPricingType != 0 && grayListZeroPricingType != 1 {
-		return fmt.Errorf("--zero-cd-pricing-type 只允许 0（自定义）或 1（动态）")
+	if grayListZeroPricingType != -1 && grayListZeroPricingType != 0 {
+		return fmt.Errorf("--zero-cd-pricing-type 仅支持 0（动态定价）")
 	}
-	if grayListZeroPricingType == 1 && (grayListZeroPercent < 1 || grayListZeroPercent > 100) {
+	if grayListZeroPricingType == 0 && (grayListZeroPercent < 1 || grayListZeroPercent > 100) {
 		return fmt.Errorf("动态定价必须提供 1..100 的 --zero-cd-percent")
 	}
 	dbPath, err := requirePrivateTempDB(grayListDB)
@@ -162,8 +162,8 @@ func runLeaseGrayList(cmd *cobra.Command, args []string) error {
 		}
 		if zeroCDFlag {
 			raw, err := zeroProbe.ZeroCDRentConfig(cmd.Context(), state.CommodityID)
-			if err != nil || !zeroCDSwitchOn(raw) {
-				return fmt.Errorf("上架已受理但新挂单 0CD 未确认开启，勿重试，请在悠悠核对: %v", err)
+			if err != nil || !zeroCDConfigMatches(raw, grayListZeroPercent) {
+				return fmt.Errorf("上架已受理但新挂单 0CD 开关或系数未确认，勿重试，请在悠悠核对: %v", err)
 			}
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "回查确认: commodity=%s asset=%s short=%d long=%d deposit=%d days=%d canSell=%t zeroCD=%v\n", state.CommodityID, state.AssetID, state.ShortDailyRent, *state.LongDailyRent, state.Deposit, state.MaxDays, state.CanSell, zeroCDFlag)
@@ -172,26 +172,41 @@ func runLeaseGrayList(cmd *cobra.Command, args []string) error {
 	return fmt.Errorf("尚未回查确认，勿重试，先查看平台")
 }
 
-// zeroCDSwitchOn reports whether a zero-CD rent config row has the switch
-// on. Raw JSON is untrusted platform data; malformed input reads as off.
-func zeroCDSwitchOn(raw string) bool {
-	var cfg struct {
-		ZeroCDRentSwitch int64 `json:"zeroCDRentSwitch"`
-	}
-	if json.Unmarshal([]byte(raw), &cfg) != nil {
+// zeroCDConfigMatches verifies a zero-CD rent config row has switch on and
+// dynamic pricing with the expected coefficient. Raw JSON is untrusted
+// platform data; malformed input reads as off.
+func zeroCDConfigMatches(raw string, wantCoefficient int64) bool {
+	if wantCoefficient <= 0 {
 		return false
 	}
-	return cfg.ZeroCDRentSwitch == 1
+	var cfg struct {
+		ZeroCDRentSwitch                   int64           `json:"zeroCDRentSwitch"`
+		PricingType                        *int64          `json:"pricingType"`
+		MarketDynamicPricingMinCoefficient json.RawMessage `json:"marketDynamicPricingMinCoefficient"`
+	}
+	if json.Unmarshal([]byte(raw), &cfg) != nil || cfg.ZeroCDRentSwitch != 1 || cfg.PricingType == nil || *cfg.PricingType != 0 {
+		return false
+	}
+	var text string
+	if err := json.Unmarshal(cfg.MarketDynamicPricingMinCoefficient, &text); err == nil {
+		v, err := strconv.ParseFloat(text, 64)
+		return err == nil && v == float64(wantCoefficient)
+	}
+	var number float64
+	if err := json.Unmarshal(cfg.MarketDynamicPricingMinCoefficient, &number); err != nil {
+		return false
+	}
+	return number == float64(wantCoefficient)
 }
 
-// zeroCDReadbackDecision merges the rent readback with the 0CD switch
-// readback into one confirmation.
-func zeroCDReadbackDecision(rentOK bool, zeroCDConfigRaw string) (bool, string) {
+// zeroCDReadbackDecision merges the rent readback with the 0CD switch and
+// pricing coefficient readback into one confirmation.
+func zeroCDReadbackDecision(rentOK bool, zeroCDConfigRaw string, wantCoefficient int64) (bool, string) {
 	if !rentOK {
 		return false, "租金未确认"
 	}
-	if !zeroCDSwitchOn(zeroCDConfigRaw) {
-		return false, "0CD 未确认"
+	if !zeroCDConfigMatches(zeroCDConfigRaw, wantCoefficient) {
+		return false, "0CD 开关或定价系数未确认"
 	}
 	return true, ""
 }

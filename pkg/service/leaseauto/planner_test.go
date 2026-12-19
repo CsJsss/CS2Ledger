@@ -1465,6 +1465,99 @@ func TestPlan_FreeRentTagExplicitCapField(t *testing.T) {
 	}
 }
 
+func TestPlan_FreeRentTemplateNamePattern(t *testing.T) {
+	snap := completeSnap()
+	l := listing("c-1", "a-1", "109804", "M4A1消音版 | 渐变之色 (崭新出厂)", platform.LeaseChannelZeroCD, 71, nil)
+	l.ReferencePrice = 99450
+	l.MaxDays = 8
+	snap.Listings = []platform.LeaseListing{l}
+	pol := accountPolicy(func(p *model.LeasePolicy) {
+		p.MinRentBP = 10
+		p.MinDailyRentFen, p.MaxDailyRentFen = 0, 0
+		p.LongLeaseDays = 30
+		p.IncludeNames = "M4A1消音版 | 渐变之色*"
+		p.PricingMode = model.LeasePricingMedian5
+	})
+	tpl := model.LeasePolicy{
+		AccountID: 1, ScopeType: model.LeaseScopeTemplate, ScopeID: "M4A1消音版 | 渐变之色*",
+		Enabled: true, PricingMode: model.LeasePricingLowestMinusOne, MaxDailyRentFen: 71,
+	}
+	// Market low 1.01 -> lowest_minus_one 1.00; account ratio floor 1.00
+	// (10bp of 994.50) must yield to the scoped free-rent cap 0.71.
+	q := newQuoteStub().set("109804", 101)
+	res, err := newPlanner().Plan(snap, nil, []model.LeasePolicy{*pol, tpl}, q.closure())
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	e := entryBy(t, res, "listing", "c-1")
+	if e.PricingMode != model.LeasePricingLowestMinusOne {
+		t.Fatalf("name-pattern template row must apply lowest_minus_one, got %q", e.PricingMode)
+	}
+	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 71 {
+		t.Fatalf("free-rent cap must produce target 71, got %v (%q; pricing %q)", e.SuggestedShortFen, e.Reason, e.PricingReason)
+	}
+	if e.Action != "none" || !strings.Contains(e.Reason, "变动 0 分") {
+		t.Fatalf("current price already equals capped target, got %v %q", e.Action, e.Reason)
+	}
+}
+
+func TestPlan_FreeRentTemplateNamePatternOnAssetListing(t *testing.T) {
+	snap := completeSnap()
+	it := invItem("a-1", "109804", "M4A1消音版 | 渐变之色 (崭新出厂)", true)
+	it.MarkPrice = 99450
+	snap.Inventory = []platform.LeaseInventoryItem{it}
+	pol := accountPolicy(func(p *model.LeasePolicy) {
+		p.MinRentBP = 10
+		p.MinDailyRentFen, p.MaxDailyRentFen = 0, 0
+		p.LongLeaseDays = 30
+		p.IncludeNames = "M4A1消音版 | 渐变之色*"
+		p.PricingMode = model.LeasePricingMedian5
+	})
+	tpl := model.LeasePolicy{
+		AccountID: 1, ScopeType: model.LeaseScopeTemplate, ScopeID: "M4A1消音版 | 渐变之色*",
+		Enabled: true, PricingMode: model.LeasePricingLowestMinusOne, MaxDailyRentFen: 71,
+	}
+	q := newQuoteStub().set("109804", 101)
+	res, err := newPlanner().Plan(snap, nil, []model.LeasePolicy{*pol, tpl}, q.closure())
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	e := entryBy(t, res, "asset", "a-1")
+	if e.Action != "list_asset" {
+		t.Fatalf("asset listing must use free-rent template, got %v %q (pricing %q)", e.Action, e.Reason, e.PricingReason)
+	}
+	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 71 {
+		t.Fatalf("asset listing must be capped at 71, got %v", e.SuggestedShortFen)
+	}
+	if e.RentFloorFen != 0 {
+		t.Fatalf("ratio floor must yield to scoped cap, got %d", e.RentFloorFen)
+	}
+}
+
+func TestResolvePolicy_TemplateNamePatternAndExactPriority(t *testing.T) {
+	s := TargetScope{AccountID: 1, TemplateID: "109804", Name: "M4A1消音版 | 渐变之色 (崭新出厂)"}
+	policies := make([]model.LeasePolicy, 0, 3)
+	policies = append(policies,
+		*accountPolicy(nil),
+		model.LeasePolicy{AccountID: 1, ScopeType: model.LeaseScopeTemplate, ScopeID: "M4A1消音版 | 渐变之色*", PricingMode: model.LeasePricingLowestMinusOne, MaxDailyRentFen: 71},
+	)
+	_, scope, matched := ResolvePolicy(policies, s)
+	if !matched || scope != model.LeaseScopeTemplate {
+		t.Fatalf("name-pattern template row must match, got %q %v", scope, matched)
+	}
+	cfg := pricingConfigForChain(pricingConfigOf(&policies[0]), policies, s)
+	if cfg.PricingMode != model.LeasePricingLowestMinusOne || cfg.MaxDailyRentFen != 71 {
+		t.Fatalf("name-pattern template pricing must apply, got %+v", cfg)
+	}
+	// An exact template ID row wins over a name-pattern row.
+	exact := model.LeasePolicy{AccountID: 1, ScopeType: model.LeaseScopeTemplate, ScopeID: "109804", PricingMode: model.LeasePricingMedian5, MaxDailyRentFen: 200}
+	policies = append(policies, exact)
+	cfg = pricingConfigForChain(pricingConfigOf(&policies[0]), policies, s)
+	if cfg.PricingMode != model.LeasePricingMedian5 || cfg.MaxDailyRentFen != 200 {
+		t.Fatalf("exact template row must take precedence, got %+v", cfg)
+	}
+}
+
 func TestPlan_ZeroCDListingManagedByCategoryScope(t *testing.T) {
 	snap := completeSnap()
 	l := listing("c-zc", "a-zc", "tpl-zc", "M9 刺刀（★） | 致命紫罗兰 (久经沙场)", platform.LeaseChannelZeroCD, 220, nil)
@@ -1552,5 +1645,160 @@ func TestPlan_ZeroCDLongMissingWhenMaxDaysBelowLongDays(t *testing.T) {
 	e := entryBy(t, res, "listing", "c-zc")
 	if e.Action != "reprice" || e.SuggestedShortFen == nil || e.SuggestedLongFen != nil {
 		t.Fatalf("zero_cd listing with maxDays < longLeaseDays should reprice short only, got %v %q short=%v long=%v", e.Action, e.Reason, e.SuggestedShortFen, e.SuggestedLongFen)
+	}
+}
+
+func TestPlan_ExpiringZeroCDListingAndInlineOption(t *testing.T) {
+	snap := completeSnap()
+	listing := listing("c-1", "a-1", "tpl-1", "AK-47 | Redline", platform.LeaseChannelZeroCD, 106, int64p(98))
+	listing.SoonDue = true
+	snap.Listings = []platform.LeaseListing{listing}
+	snap.Inventory = []platform.LeaseInventoryItem{invItem("a-9", "tpl-9", "AK-47 | Redline", true)}
+	policies := []model.LeasePolicy{*accountPolicy(nil), *itemPolicy("a-1"), *itemPolicy("a-9")}
+	q := newQuoteStub().set("tpl-1", 90, 98, 100, 102, 105).set("tpl-9", 90, 98, 100, 102, 105)
+	res, err := newPlanner().Plan(snap, nil, policies, q.closure())
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	le := entryBy(t, res, "listing", "c-1")
+	if le.Action != "reprice" || !le.Expiring || !le.EnableZeroCD {
+		t.Fatalf("expiring 0CD listing: %+v", le)
+	}
+	ae := entryBy(t, res, "asset", "a-9")
+	if ae.Action != "list_asset" || !ae.EnableZeroCD {
+		t.Fatalf("asset listing should carry inline 0CD: %+v", ae)
+	}
+	off := *accountPolicy(func(p *model.LeasePolicy) { p.AuthEnableSublet = false })
+	policies[0] = off
+	res, err = newPlanner().Plan(snap, nil, policies, q.closure())
+	if err != nil {
+		t.Fatalf("Plan with 0CD off: %v", err)
+	}
+	if entryBy(t, res, "listing", "c-1").EnableZeroCD || entryBy(t, res, "asset", "a-9").EnableZeroCD {
+		t.Fatal("0CD must stay off when the account switch is disabled")
+	}
+}
+
+func TestPlan_ExpiringNormalChannelUsesSubletAuth(t *testing.T) {
+	snap := completeSnap()
+	listing := listing("c-1", "a-1", "tpl-1", "AK-47 | Redline", platform.LeaseChannelNormal, 106, int64p(98))
+	listing.SoonDue = true
+	snap.Listings = []platform.LeaseListing{listing}
+	pol := accountPolicy(func(p *model.LeasePolicy) {
+		p.AuthRepriceNormal = false
+		p.AuthRepriceSublet = true
+		p.AuthEnableSublet = false
+	})
+	policies := []model.LeasePolicy{*pol, *itemPolicy("a-1")}
+	q := newQuoteStub().set("tpl-1", 90, 98, 100, 102, 105)
+	res, err := newPlanner().Plan(snap, nil, policies, q.closure())
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	le := entryBy(t, res, "listing", "c-1")
+	if le.Action != "reprice" || !le.Expiring || le.EnableZeroCD {
+		t.Fatalf("expiring normal listing with sublet auth: %+v", le)
+	}
+}
+
+func TestPlan_SubletPendingDelivery(t *testing.T) {
+	snap := completeSnap()
+	snap.LeasedOut = []platform.LeaseOrder{{OrderID: "o-1", AssetID: "a-1", TemplateID: "tpl-1", ItemName: "AK-47 | Redline", SubletPendingDelivery: true, PendingDelivery: true}}
+	policies := []model.LeasePolicy{*accountPolicy(nil)}
+	res, err := newPlanner().Plan(snap, nil, policies, nil)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	oe := entryBy(t, res, "order", "o-1")
+	if oe.DeliveryState != "sublet_pending" || oe.Action != "urge_delivery" || !strings.Contains(oe.Reason, "自动催发货") {
+		t.Fatalf("sublet pending order: %+v", oe)
+	}
+}
+
+func TestPlan_SubletPendingUrgeInterval(t *testing.T) {
+	snap := completeSnap()
+	snap.LeasedOut = []platform.LeaseOrder{{OrderID: "o-1", AssetID: "a-1", TemplateID: "tpl-1", ItemName: "AK-47 | Redline", SubletPendingDelivery: true, PendingDelivery: true}}
+	pol := *accountPolicy(nil)
+	pol.UrgeIntervalMinutes = 60
+	for _, tc := range []struct {
+		name        string
+		lastUrgeAt  int64
+		intervalMin int64
+		wantAction  string
+	}{
+		{"never urged", 0, 60, "urge_delivery"},
+		{"within default interval", nowMs - 30*60*1000, 60, "none"},
+		{"after default interval", nowMs - 61*60*1000, 60, "urge_delivery"},
+		{"custom 31m boundary blocks at 30m", nowMs - 30*60*1000, 31, "none"},
+		{"custom 31m allows at 31m", nowMs - 31*60*1000, 31, "urge_delivery"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pol.UrgeIntervalMinutes = tc.intervalMin
+			prev := []model.LeaseTarget{{AccountID: 1, Kind: "order", ExternalID: "o-1", LastUrgeAt: tc.lastUrgeAt}}
+			res, err := newPlanner().Plan(snap, prev, []model.LeasePolicy{pol}, nil)
+			if err != nil {
+				t.Fatalf("Plan: %v", err)
+			}
+			oe := entryBy(t, res, "order", "o-1")
+			if oe.Action != tc.wantAction {
+				t.Fatalf("action=%s reason=%s, want %s", oe.Action, oe.Reason, tc.wantAction)
+			}
+		})
+	}
+	t.Run("manual pause blocks auto urge", func(t *testing.T) {
+		prev := []model.LeaseTarget{{AccountID: 1, Kind: "order", ExternalID: "o-1", PausedReason: "用户手动暂停"}}
+		res, err := newPlanner().Plan(snap, prev, []model.LeasePolicy{pol}, nil)
+		if err != nil {
+			t.Fatalf("Plan: %v", err)
+		}
+		oe := entryBy(t, res, "order", "o-1")
+		if oe.Action != "none" || oe.Reason != "用户手动暂停" {
+			t.Fatalf("manually paused order must not auto urge: %+v", oe)
+		}
+	})
+}
+
+func TestPlan_SoonDueIncompleteBlocksNewListingAndKeepsTarget(t *testing.T) {
+	snap := completeSnap()
+	snap.Complete[platform.LeaseSourceSoonDue] = false
+	snap.Inventory = []platform.LeaseInventoryItem{invItem("a-9", "tpl-9", "AK-47 | Redline", true)}
+	policies := []model.LeasePolicy{*accountPolicy(nil), *itemPolicy("a-9")}
+	prev := []model.LeaseTarget{{AccountID: 1, Kind: "listing", ExternalID: "c-due", AssetID: "a-due", TemplateID: "tpl-due"}}
+	res, err := newPlanner().Plan(snap, prev, policies, newQuoteStub().set("tpl-9", 90, 98, 100, 102, 105).closure())
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	ae := entryBy(t, res, "asset", "a-9")
+	if ae.Action != "none" || ae.Reason != "snapshot_incomplete:soon_due" {
+		t.Fatalf("soon-due incomplete must block new listing: %+v", ae)
+	}
+	if targetBy(t, res, "listing", "c-due").PausedReason == "gone" {
+		t.Fatal("listing target must not be marked gone while soon-due source is incomplete")
+	}
+}
+
+func TestLeaseTrendMatchedOrders(t *testing.T) {
+	snap := completeSnap()
+	snap.LeasedOut = []platform.LeaseOrder{
+		{OrderID: "1", ReferencePrice: 100000, DailyRentFen: int64p(120)},
+		{OrderID: "2", ReferencePrice: 50000},
+		{OrderID: "3", DailyRentFen: int64p(40)},
+		{OrderID: "4", PendingDelivery: true, DailyRentFen: int64p(200)},
+	}
+	p := leaseTrendPoint(1, snap)
+	if p.Orders != 3 || p.RentFen != 160 || p.ValueFen != 150000 || p.MatchedCount != 1 || p.Permille == nil || *p.Permille != 1.2 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestLeaseTrendUsesPlatformSummary(t *testing.T) {
+	snap := completeSnap()
+	snap.LeasedOut = []platform.LeaseOrder{{OrderID: "1", DailyRentFen: int64p(1)}}
+	snap.LeasedOutSummary = &platform.LeaseOrderSummary{Orders: 2, RentFen: 120, ValueFen: 12345}
+	p := leaseTrendPoint(1, snap)
+	if p.Orders != 2 || p.RentCount != 2 || p.ValueCount != 2 || p.MatchedCount != 2 ||
+		p.RentFen != 120 || p.ValueFen != 12345 ||
+		p.Permille == nil || *p.Permille != 1000*float64(120)/float64(12345) {
+		t.Fatalf("%+v", p)
 	}
 }

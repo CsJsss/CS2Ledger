@@ -97,6 +97,10 @@ func routeServer(routes ...leaseRoute) func(w http.ResponseWriter, r *http.Reque
 				return
 			}
 		}
+		if r.URL.Path == dueListPath {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{}}})
+			return
+		}
 		http.NotFound(w, r)
 	}
 }
@@ -106,6 +110,7 @@ const (
 	leasedPath    = "/api/youpin/bff/trade/v1/order/lease/out/list"
 	subletPath    = "/api/youpin/bff/trade/v1/order/lease/sublet/canEnable/list"
 	leaseListPath = "/api/youpin/bff/new/commodity/v1/commodity/list/lease"
+	dueListPath   = "/api/youpin/bff/new/commodity/v1/commodity/zero/cd/soon/due/list"
 	zeroListPath  = "/api/youpin/bff/new/commodity/v1/commodity/list/zeroCDLease"
 )
 
@@ -435,7 +440,7 @@ func TestSnapshot_ListingsBothChannels(t *testing.T) {
 			zeroCalls++
 			b := readBody(r)
 			if toI64(b["pageIndex"]) == 2 {
-				writeJSON(w, map[string]any{"code": 9004001})
+				writeJSON(w, map[string]any{"code": apiCodeEmptyList})
 				return
 			}
 			rows := []any{}
@@ -549,7 +554,7 @@ func TestSnapshot_IncompleteSource(t *testing.T) {
 func TestSnapshot_LoginExpired(t *testing.T) {
 	f := newLeaseFixture(t, routeServer(
 		leaseRoute{path: invPath, handler: func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, map[string]any{"Code": 84101, "Msg": "expired"})
+			writeJSON(w, map[string]any{"Code": apiCodeSessionExpired, "Msg": "expired"})
 		}},
 		leaseRoute{path: leasedPath, handler: emptyListHandler},
 		leaseRoute{path: subletPath, handler: emptyListHandler},
@@ -875,4 +880,136 @@ func toI64(v any) int64 {
 	}
 	i, _ := n.Int64()
 	return i
+}
+
+func TestSoonDueListingsMerge(t *testing.T) {
+	row := func(id string) any { return listingRow(id, id, "123", "AK-47", "1.00", "0.80", "12.34") }
+	var dueBody map[string]any
+	dueCalls := 0
+	f := newLeaseFixture(t, routeServer(
+		leaseRoute{path: leaseListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{}}})
+		}},
+		leaseRoute{path: zeroListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{row("1")}}})
+		}},
+		leaseRoute{path: dueListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			dueCalls++
+			dueBody = readBody(r)
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"totalPages": nil, "commodityInfoList": []any{row("1"), row("2")}}})
+		}},
+	))
+	rows, ok, err := f.client().fetchAllListings(t.Context())
+	if err != nil || !ok || len(rows) != 2 || !rows[0].SoonDue || !rows[1].SoonDue || rows[1].Channel != platform.LeaseChannelZeroCD {
+		t.Fatalf("%+v %v %v", rows, ok, err)
+	}
+	if dueCalls != 1 || dueBody["pageCode"] != soonDuePageCode || dueBody["pageIndex"] != nil || dueBody["pageSize"] != nil {
+		t.Fatalf("unexpected soon-due request: calls=%d body=%+v", dueCalls, dueBody)
+	}
+}
+
+func TestSoonDueFailureDoesNotBlockListings(t *testing.T) {
+	row := listingRow("1", "asset-1", "123", "AK-47", "1.00", "0.80", "12.34")
+	f := newLeaseFixture(t, routeServer(
+		leaseRoute{path: leaseListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{row}}})
+		}},
+		leaseRoute{path: zeroListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{}}})
+		}},
+		leaseRoute{path: dueListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 5001, "msg": "灰度不可用"})
+		}},
+	))
+	rows, complete, err := f.client().fetchAllListings(t.Context())
+	if err == nil || !complete || len(rows) != 1 || rows[0].CommodityID != "1" {
+		t.Fatalf("soon-due failure must not clear main listings: rows=%+v complete=%v err=%v", rows, complete, err)
+	}
+	state, inspectErr := f.client().Inspect(t.Context(), platform.TargetRef{Kind: "listing", CommodityID: "1"})
+	if inspectErr != nil || !state.Found || !state.SourceComplete {
+		t.Fatalf("inspect must ignore optional soon-due failure when found: state=%+v err=%v", state, inspectErr)
+	}
+	missing, inspectErr := f.client().Inspect(t.Context(), platform.TargetRef{Kind: "listing", CommodityID: "missing"})
+	if inspectErr != nil || missing.Found || missing.SourceComplete {
+		t.Fatalf("missing listing must stay incomplete when soon-due feed failed: state=%+v err=%v", missing, inspectErr)
+	}
+	missingAsset, inspectErr := f.client().Inspect(t.Context(), platform.TargetRef{Kind: "asset_listing", AssetID: "asset-missing"})
+	if inspectErr != nil || missingAsset.Found || missingAsset.SourceComplete {
+		t.Fatalf("missing asset listing must stay incomplete when soon-due feed failed: state=%+v err=%v", missingAsset, inspectErr)
+	}
+}
+
+func TestOrderDailyRentAndSubletDelivery(t *testing.T) {
+	f := newLeaseFixture(t, routeServer(leaseRoute{path: leasedPath, handler: func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"orderDataList": []any{
+			map[string]any{
+				"orderId": "1", "orderStatus": orderStatusRenting, "orderSubStatus": orderSubStatusRenting,
+				"orderStatusDesc": "租赁中", "leaseDaysDesc": "8天", "leaseAmountDesc": "¥0.31",
+				"leaseExpireTimestamp": 1798332998000,
+				"commodityInfo":        map[string]any{"shortLeasePrice": 31, "longLeasePrice": 31},
+			},
+			map[string]any{"orderId": "2", "orderStatus": orderStatusReturning, "orderSubStatus": orderSubStatusSubletTransfer, "orderStatusDesc": "待对方确认报价，转租饰品"},
+			map[string]any{"orderId": "3", "orderStatus": orderStatusReturning, "orderSubStatus": orderSubStatusRenting, "orderStatusDesc": "归还中"},
+			map[string]any{"orderId": "4", "orderSubStatusName": orderSubStatusNameTransfer},
+			map[string]any{"orderId": "5", "orderStatusDesc": "已归还"},
+		}}})
+	}}))
+	rows, summary, ok, err := f.client().fetchLeasedOut(t.Context())
+	if err != nil || !ok || summary != nil || len(rows) != 4 ||
+		rows[0].DailyRentFen == nil || *rows[0].DailyRentFen != 31 || rows[0].ExpiresAt != 1798332998000 || rows[0].ReferencePrice != 0 ||
+		rows[0].OrderStatus != "租赁中" || rows[1].OrderStatus != "待对方确认报价，转租饰品" ||
+		rows[2].OrderStatus != "归还中" || rows[3].OrderStatus != "转交中" ||
+		rows[0].SubletPendingDelivery || !rows[1].SubletPendingDelivery || rows[2].SubletPendingDelivery || !rows[3].SubletPendingDelivery {
+		t.Fatalf("%+v %v %v %v", rows, summary, ok, err)
+	}
+}
+
+func TestOrderDailyRentPrefersLeaseAmountDesc(t *testing.T) {
+	f := newLeaseFixture(t, routeServer(leaseRoute{path: leasedPath, handler: func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"orderDataList": []any{
+			map[string]any{
+				"orderId": "1", "orderStatusDesc": "租赁中", "leaseAmountDesc": "¥0.50",
+				"commodityInfo": map[string]any{"shortLeasePrice": 31},
+			},
+			map[string]any{
+				"orderId": "2", "orderStatusDesc": "租赁中",
+				"commodityInfo": map[string]any{"shortLeasePrice": 31},
+			},
+		}}})
+	}}))
+	rows, _, ok, err := f.client().fetchLeasedOut(t.Context())
+	if err != nil || !ok || len(rows) != 2 ||
+		rows[0].DailyRentFen == nil || *rows[0].DailyRentFen != 50 ||
+		rows[1].DailyRentFen == nil || *rows[1].DailyRentFen != 31 {
+		t.Fatalf("%+v %v %v", rows, ok, err)
+	}
+}
+
+func TestOrderDailyRentFallbackLeaseAmountDesc(t *testing.T) {
+	f := newLeaseFixture(t, routeServer(leaseRoute{path: leasedPath, handler: func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"orderDataList": []any{
+			map[string]any{"orderId": "1", "orderStatusDesc": "租赁中", "leaseAmountDesc": "¥1.20"},
+		}}})
+	}}))
+	rows, _, ok, err := f.client().fetchLeasedOut(t.Context())
+	if err != nil || !ok || len(rows) != 1 || rows[0].DailyRentFen == nil || *rows[0].DailyRentFen != 120 {
+		t.Fatalf("%+v %v %v", rows, ok, err)
+	}
+}
+
+func TestLeaseOrderSummaryFromStatisticsDesc(t *testing.T) {
+	f := newLeaseFixture(t, routeServer(leaseRoute{path: leasedPath, handler: func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 0, "data": map[string]any{
+			"statisticsDataDesc": "件数：2｜价值：¥123.45｜总租金：¥1.20/天",
+			"orderDataList":      []any{map[string]any{"orderId": "1", "orderStatusDesc": "租赁中"}},
+		}})
+	}}))
+	rows, summary, ok, err := f.client().fetchLeasedOut(t.Context())
+	if err != nil || !ok || len(rows) != 1 || summary == nil ||
+		summary.Orders != 2 || summary.ValueFen != 12345 || summary.RentFen != 120 {
+		t.Fatalf("rows=%+v summary=%+v ok=%v err=%v", rows, summary, ok, err)
+	}
+	if parseLeaseStatistics("") != nil || parseLeaseStatistics("件数：1｜价值：¥--｜总租金：¥0.00/天") != nil {
+		t.Fatal("invalid statisticsDataDesc must not parse")
+	}
 }

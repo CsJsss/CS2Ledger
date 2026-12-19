@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import LeaseTrend from './rental/LeaseTrend';
+import { useCallback, useMemo, useState } from 'react';
 import Accordion from '@mui/material/Accordion';
 import AccordionSummary from '@mui/material/AccordionSummary';
 import AccordionDetails from '@mui/material/AccordionDetails';
@@ -43,6 +44,7 @@ import {
   useLeasePreviewData,
   useLeaseRun,
   useSetLeasePaused,
+  useUrgeLeaseDelivery,
 } from '../hooks/useLease';
 import { useUIStore } from '../store/uiStore';
 import { formatCNY } from '../lib/format';
@@ -76,6 +78,9 @@ function rentText(raw: string) {
 
 function entryColumns(
   onPause: (e: leaseauto.PlanEntry) => void,
+  onUrge: (e: leaseauto.PlanEntry) => void,
+  urgePending: boolean,
+  urgedOrders: Set<string>,
   overridden: Set<string>,
 ): ColumnDef<leaseauto.PlanEntry>[] {
   return [
@@ -90,6 +95,10 @@ function entryColumns(
       id: 'source',
       header: '来源',
       accessorFn: (e) => {
+        if (e.DeliveryState === 'sublet_pending') return '待老租客发货';
+        if (e.Kind === 'listing' && e.Expiring) {
+          return e.Channel === 'zero_cd' ? '临期 0CD 挂单' : '临期普通挂单';
+        }
         if (e.DeliveryState === 'pending') return '待发货';
         if (e.DeliveryState === 'check') return '待核对';
         if (e.Kind === 'listing') return e.Channel === 'zero_cd' ? '转租挂单' : '普通挂单';
@@ -156,7 +165,13 @@ function entryColumns(
         );
       },
     },
-    { id: 'action', header: '动作', accessorFn: (e) => actionLabel(e.Action) },
+    {
+      id: 'action',
+      header: '动作',
+      accessorFn: (e) =>
+        actionLabel(e.Action) +
+        (e.EnableZeroCD && ['reprice', 'list_asset'].includes(e.Action) ? ' + 0CD' : ''),
+    },
     {
       id: 'reason',
       header: '处理说明',
@@ -168,6 +183,20 @@ function entryColumns(
       header: '托管',
       cell: (info) => {
         const e = info.row.original;
+        if (e.DeliveryState === 'sublet_pending') {
+          const urged = urgedOrders.has(e.ExternalID);
+          return (
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={urgePending || urged}
+              title={urged ? '本次已发送催发货提醒' : '提醒原租客尽快发货'}
+              onClick={() => onUrge(e)}
+            >
+              {urged ? '已催发货' : '催发货'}
+            </Button>
+          );
+        }
         if (e.DeliveryState === 'pending') return null;
         return (
           <IconButton
@@ -235,6 +264,13 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
   );
   const { mutate: runLease, pendingMode, error: runError } = useLeaseRun(selectedAccountId);
   const pauseMutation = useSetLeasePaused(selectedAccountId);
+  const urgeMutation = useUrgeLeaseDelivery(selectedAccountId);
+  const [urgeTarget, setUrgeTarget] = useState<leaseauto.PlanEntry | null>(null);
+  const [urgedOrders, setUrgedOrders] = useState<Set<string>>(new Set());
+  const [urgeNotice, setUrgeNotice] = useState<{
+    severity: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [pauseTarget, setPauseTarget] = useState<leaseauto.PlanEntry | null>(null);
   const [pauseReason, setPauseReason] = useState('用户手动暂停');
   const {
@@ -276,13 +312,43 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
     [preview, showOutOfScope],
   );
   const outOfScope = preview?.Entries?.filter((e) => e.OutOfScope).length ?? 0;
+  const handleUrge = useCallback((e: leaseauto.PlanEntry) => {
+    setUrgeNotice(null);
+    setUrgeTarget(e);
+  }, []);
+  const confirmUrge = () => {
+    if (!urgeTarget) return;
+    const target = urgeTarget;
+    setUrgeNotice(null);
+    urgeMutation.mutate(target.ExternalID, {
+      onSuccess: () => {
+        setUrgedOrders((prev) => {
+          const next = new Set(prev);
+          next.add(target.ExternalID);
+          return next;
+        });
+        setUrgeNotice({
+          severity: 'success',
+          text: `已向原租客发送催发货提醒（订单 ${target.ExternalID}）`,
+        });
+        setUrgeTarget(null);
+      },
+      onError: (err) => {
+        setUrgeNotice({ severity: 'error', text: String(err) });
+        setUrgeTarget(null);
+      },
+    });
+  };
   const columns = useMemo(
     () =>
       entryColumns(
         (e) => setPauseTarget(e),
+        handleUrge,
+        urgeMutation.isPending,
+        urgedOrders,
         new Set(previewPolicy?.depositOverrides?.map((o) => o.assetId)),
       ),
-    [previewPolicy],
+    [previewPolicy, handleUrge, urgeMutation.isPending, urgedOrders],
   );
   const policy = policies.find((p) => p.scopeType === 'account' && p.scopeId === '');
   const mode =
@@ -338,6 +404,11 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
       {runError && <ErrorBanner message={String(runError)} />}
       {pauseMutation.isError && <ErrorBanner message={String(pauseMutation.error)} />}
       {policyError && <ErrorBanner message={String(policyError)} />}
+      {urgeNotice && (
+        <Alert severity={urgeNotice.severity} onClose={() => setUrgeNotice(null)} sx={{ mb: 2 }}>
+          {urgeNotice.text}
+        </Alert>
+      )}
       {(preview?.Warnings ?? []).length > 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           {preview!.Warnings.join('；')}
@@ -363,6 +434,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
           label="操作历史"
         />
         <Tab label="收益分析" />
+        <Tab disabled={!selectedAccountId} label="出租分析" />
       </Tabs>
 
       {!selectedAccountId && (
@@ -373,6 +445,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
         </Alert>
       )}
 
+      {tab === 3 && !!selectedAccountId && <LeaseTrend accountId={selectedAccountId} />}
       {tab === 0 && (
         <>
           {!preview && !pendingMode && policiesReady && (
@@ -424,40 +497,41 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                   label={`显示未纳入范围的饰品（${outOfScope} 件）`}
                 />
               </Box>
-              {(['delivery', 'normal', 'sublet', 'expiring', 'review'] as const).map((g) => (
-                g === 'delivery' && !groups.delivery.length ? null :
-                <Accordion key={g} defaultExpanded disableGutters sx={{ mb: 1 }}>
-                  <AccordionSummary
-                    id={`lease-${g}-header`}
-                    aria-controls={`lease-${g}-content`}
-                    expandIcon={<ExpandMoreIcon />}
-                    sx={{ '& .MuiAccordionSummary-content': { alignItems: 'center', gap: 1 } }}
-                  >
-                    <Typography component="span" variant="subtitle1" fontWeight="bold">
-                      {GROUP_LABELS[g]}
-                    </Typography>
-                    <Chip component="span" size="small" label={`${groups[g].length} 件`} />
-                  </AccordionSummary>
-                  <AccordionDetails>
-                    {g === 'sublet' && groups[g].some((e) => e.Kind === 'order') && (
-                      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        0CD 订单的建议租金仅供参考。模拟会复查开启资格，无法保证平台按建议价开通。
+              {(['delivery', 'normal', 'sublet', 'expiring', 'review'] as const).map((g) =>
+                g === 'delivery' && !groups.delivery.length ? null : (
+                  <Accordion key={g} defaultExpanded disableGutters sx={{ mb: 1 }}>
+                    <AccordionSummary
+                      id={`lease-${g}-header`}
+                      aria-controls={`lease-${g}-content`}
+                      expandIcon={<ExpandMoreIcon />}
+                      sx={{ '& .MuiAccordionSummary-content': { alignItems: 'center', gap: 1 } }}
+                    >
+                      <Typography component="span" variant="subtitle1" fontWeight="bold">
+                        {GROUP_LABELS[g]}
                       </Typography>
-                    )}
-                    {groups[g].length === 0 ? (
-                      <Typography variant="body2" color="text.secondary">
-                        暂无
-                      </Typography>
-                    ) : (
-                      <SortableTable
-                        columns={columns}
-                        data={groups[g]}
-                        getRowId={(e) => `${e.Kind}:${e.ExternalID}`}
-                      />
-                    )}
-                  </AccordionDetails>
-                </Accordion>
-              ))}
+                      <Chip component="span" size="small" label={`${groups[g].length} 件`} />
+                    </AccordionSummary>
+                    <AccordionDetails>
+                      {g === 'sublet' && groups[g].some((e) => e.Kind === 'order') && (
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                          0CD 订单的建议租金仅供参考。模拟会复查开启资格，无法保证平台按建议价开通。
+                        </Typography>
+                      )}
+                      {groups[g].length === 0 ? (
+                        <Typography variant="body2" color="text.secondary">
+                          暂无
+                        </Typography>
+                      ) : (
+                        <SortableTable
+                          columns={columns}
+                          data={groups[g]}
+                          getRowId={(e) => `${e.Kind}:${e.ExternalID}`}
+                        />
+                      )}
+                    </AccordionDetails>
+                  </Accordion>
+                ),
+              )}
             </Box>
           )}
         </>
@@ -587,69 +661,73 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                     ? '账单同步至 ' + msOrDash(income.LastBillSyncAt)
                     : '尚无账单同步记录'}
               </Typography>
-              <Typography variant="subtitle2">
-                区间累计净租金（折线）与每日净租金（柱形）
-              </Typography>
-              {(income.Days ?? []).length === 0 ? (
-                <Typography variant="body2" color="text.secondary">
-                  该区间暂无租金账单（口径与仪表盘出租收益一致：租金 + 续租 + 带符号的服务费）。
-                </Typography>
-              ) : (
-                <ReactEChartsCore
-                  echarts={echarts}
-                  option={incomeChartOption}
-                  style={{ height: 240 }}
-                />
-              )}
-              <Typography variant="subtitle2">租赁账单明细</Typography>
-              <Box sx={{ display: 'flex', gap: 1, my: 1 }}>
-                <TextField
-                  size="small"
-                  value={billSearch}
-                  label="搜索订单号、账号或类型"
-                  onChange={(e) => setBillSearch(e.target.value)}
-                />
-                <TextField
-                  size="small"
-                  select
-                  label="账单类型"
-                  value={billType}
-                  sx={{ minWidth: 145 }}
-                  onChange={(e) => setBillType(Number(e.target.value))}
+              <Accordion disableGutters sx={{ mb: 1 }}>
+                <AccordionSummary
+                  id="lease-income-chart-header"
+                  aria-controls="lease-income-chart-content"
+                  expandIcon={<ExpandMoreIcon />}
                 >
-                  <MenuItem value={0}>全部类型</MenuItem>
-                  <MenuItem value={3}>租金</MenuItem>
-                  <MenuItem value={4}>续租</MenuItem>
-                  <MenuItem value={5}>租赁服务费</MenuItem>
-                </TextField>
-              </Box>
-              <SortableTable
-                localPagination
-                columns={billColumns}
-                data={filteredBills}
-                getRowId={(b) => String(b.ID)}
-              />
-              <Box
-                sx={{
-                  mt: 2,
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                  gap: 1.5,
-                }}
-              >
-                <Paper sx={{ p: 1.5 }}>
-                  <Typography variant="subtitle2">单件和类型收益排行</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    账单缺少可靠的资产关联，未归属净额为 {formatCNY(income.NetFen)}。
+                  <Typography component="span" variant="subtitle2" fontWeight="bold">
+                    区间累计净租金（折线）与每日净租金（柱形）
                   </Typography>
-                </Paper>
-                <Paper sx={{ p: 1.5 }}>
-                  <Typography variant="subtitle2">出租率 / 空闲天数 / 年化收益率</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    暂无完整的租约、持有区间和成本记录。
-                  </Typography>
-                </Paper>
-              </Box>
+                </AccordionSummary>
+                <AccordionDetails id="lease-income-chart-content">
+                  {(income.Days ?? []).length === 0 ? (
+                    <Typography variant="body2" color="text.secondary">
+                      该区间暂无租金账单（口径与仪表盘出租收益一致：租金 + 续租 + 带符号的服务费）。
+                    </Typography>
+                  ) : (
+                    <ReactEChartsCore
+                      echarts={echarts}
+                      option={incomeChartOption}
+                      style={{ height: 240 }}
+                    />
+                  )}
+                </AccordionDetails>
+              </Accordion>
+              <Accordion disableGutters sx={{ mb: 1 }}>
+                <AccordionSummary
+                  id="lease-income-bills-header"
+                  aria-controls="lease-income-bills-content"
+                  expandIcon={<ExpandMoreIcon />}
+                >
+                  <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Typography component="span" variant="subtitle2" fontWeight="bold">
+                      租赁账单明细
+                    </Typography>
+                    <Chip component="span" size="small" label={`${filteredBills.length} 条`} />
+                  </Box>
+                </AccordionSummary>
+                <AccordionDetails id="lease-income-bills-content">
+                  <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
+                    <TextField
+                      size="small"
+                      value={billSearch}
+                      label="搜索订单号、账号或类型"
+                      onChange={(e) => setBillSearch(e.target.value)}
+                    />
+                    <TextField
+                      size="small"
+                      select
+                      label="账单类型"
+                      value={billType}
+                      sx={{ minWidth: 145 }}
+                      onChange={(e) => setBillType(Number(e.target.value))}
+                    >
+                      <MenuItem value={0}>全部类型</MenuItem>
+                      <MenuItem value={3}>租金</MenuItem>
+                      <MenuItem value={4}>续租</MenuItem>
+                      <MenuItem value={5}>租赁服务费</MenuItem>
+                    </TextField>
+                  </Box>
+                  <SortableTable
+                    localPagination
+                    columns={billColumns}
+                    data={filteredBills}
+                    getRowId={(b) => String(b.ID)}
+                  />
+                </AccordionDetails>
+              </Accordion>
             </>
           )}
         </Box>
@@ -662,6 +740,30 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
         onClose={() => setPolicyOpen(false)}
         policies={policies}
       />
+      <Dialog
+        open={!!urgeTarget}
+        onClose={() => !urgeMutation.isPending && setUrgeTarget(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>确认催发货</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            将向悠悠提交一次催发货提醒，催促原租客尽快发货。确认后仅提交一次。
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            对象：{urgeTarget?.ItemName}（订单 {urgeTarget?.ExternalID}）
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUrgeTarget(null)} disabled={urgeMutation.isPending}>
+            取消
+          </Button>
+          <Button variant="contained" disabled={urgeMutation.isPending} onClick={confirmUrge}>
+            {urgeMutation.isPending ? '提交中…' : '确认催发货'}
+          </Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={!!pauseTarget} onClose={() => setPauseTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{pauseTarget?.PausedReason ? '恢复托管' : '暂停托管'}</DialogTitle>
         <DialogContent>

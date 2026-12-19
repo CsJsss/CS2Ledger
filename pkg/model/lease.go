@@ -31,6 +31,8 @@ const (
 	LeaseDefaultCycleMinutes      = int64(30)
 	LeaseDefaultRoundCap          = int64(30)
 	LeaseDefaultLongLeaseDays     = int64(60)
+	LeaseDefaultUrgeIntervalMin   = int64(60)
+	LeaseUrgeCooldownMinutes      = int64(30) // platform rejects repeat urges within 30 minutes
 	LeaseDefaultDepositMinBP      = int64(12000)
 	LeaseDefaultDepositMaxBP      = int64(16000)
 	LeaseDefaultDepositPositionBP = int64(5000)
@@ -90,6 +92,8 @@ type LeasePolicy struct {
 
 	// 每轮写入上限（默认 30 件），仅 account 级生效
 	RoundCap int64 `gorm:"not null;default:30" json:"roundCap"`
+	// 自动催发货间隔（分钟），默认 60，必须大于平台 30 分钟冷却。
+	UrgeIntervalMinutes int64 `gorm:"not null;default:60" json:"urgeIntervalMinutes"`
 }
 
 func (LeasePolicy) TableName() string { return "lease_policies" }
@@ -123,6 +127,7 @@ type LeaseTarget struct {
 	AutoListed   bool   `json:"autoListed"`
 	PausedReason string `json:"pausedReason"`
 	NextCheckAt  int64  `json:"nextCheckAt"`
+	LastUrgeAt   int64  `json:"lastUrgeAt"` // unix ms，最近一次自动/手动催发货时间
 }
 
 func (LeaseTarget) TableName() string { return "lease_targets" }
@@ -135,7 +140,7 @@ type LeaseAction struct {
 	AccountID          uint   `gorm:"not null" json:"accountId"`
 	ResourceKey        string `gorm:"not null" json:"resourceKey"`
 	ItemName           string `gorm:"not null;default:''" json:"itemName"` // 饰品名称（含磨损），历史行可为空
-	Operation          string `gorm:"not null" json:"operation"`           // reprice|enable_sublet|list_asset
+	Operation          string `gorm:"not null" json:"operation"`           // reprice|enable_sublet|list_asset|urge_delivery
 	AssetID            string `json:"assetId"`
 	ReceiptCommodityID string `json:"receiptCommodityId"`
 	PolicyRevision     int64  `json:"policyRevision"`
@@ -148,3 +153,17 @@ type LeaseAction struct {
 }
 
 func (LeaseAction) TableName() string { return "lease_actions" }
+
+// LeaseTrendPoint keeps the latest complete order snapshot in each UTC hour.
+type LeaseTrendPoint struct {
+	AccountID    uint  `gorm:"primaryKey;autoIncrement:false"`
+	Hour         int64 `gorm:"primaryKey;autoIncrement:false"`
+	CollectedAt  int64
+	Orders       int
+	RentCount    int
+	ValueCount   int
+	MatchedCount int
+	RentFen      int64
+	ValueFen     int64
+	Permille     *float64
+}

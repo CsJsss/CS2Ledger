@@ -38,6 +38,8 @@ export function GetInventory(arg1:number,arg2:string,arg3:string,arg4:number,arg
 
 export function GetItemDetail(arg1:number,arg2:string):Promise<inventory.ItemDetail>;
 
+export function GetLeaseActiveAnalysis(arg1:number):Promise<leaseauto.LeaseActiveAnalysis>;
+
 export function GetLeaseIncome(arg1:number,arg2:number,arg3:number):Promise<leaseauto.LeaseIncome>;
 
 export function GetMarketPrices():Promise<Array<platform.PriceInfo>>;
@@ -59,6 +61,8 @@ export function ListLeaseActions(arg1:number,arg2:number):Promise<Array<model.Le
 export function ListLeaseAssets(arg1:number):Promise<Record<string, string>>;
 
 export function ListLeasePolicies(arg1:number):Promise<Array<model.LeasePolicy>>;
+
+export function ListLeaseTrend(arg1:number):Promise<Array<model.LeaseTrendPoint>>;
 
 export function PreviewLeasePlan(arg1:number):Promise<leaseauto.LeasePreview>;
 
@@ -89,3 +93,5 @@ export function UpdateAccount(arg1:model.Account):Promise<void>;
 export function UpdateAccountInfo(arg1:number,arg2:string,arg3:string):Promise<void>;
 
 export function UpdateSettings(arg1:main.UserSettings):Promise<void>;
+
+export function UrgeLeaseDelivery(arg1:number,arg2:string):Promise<void>;

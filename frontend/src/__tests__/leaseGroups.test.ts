@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { leaseauto } from '../lib/wails';
-import { actionItemLabel, actionStatusLabel, groupEntries, operationLabel } from '../pages/rental/groups';
+import {
+  actionItemLabel,
+  actionStatusLabel,
+  groupEntries,
+  operationLabel,
+} from '../pages/rental/groups';
 
 function entry(partial: Partial<leaseauto.PlanEntry>): leaseauto.PlanEntry {
   return {
@@ -36,6 +41,17 @@ describe('groupEntries', () => {
     expect(groups.normal).toEqual([]);
   });
 
+  it('puts sublet pending delivery orders into the delivery group', () => {
+    const pending = entry({
+      Kind: 'order',
+      ExternalID: 'o-sublet',
+      DeliveryState: 'sublet_pending',
+    });
+    const groups = groupEntries([pending]);
+    expect(groups.delivery).toEqual([pending]);
+    expect(groups.review).toEqual([]);
+  });
+
   it('hides only out-of-scope rows by default and restores them on demand', () => {
     const outside = entry({ Kind: 'asset', Reason: '未纳入范围', OutOfScope: true });
     const excluded = entry({ Kind: 'asset', Reason: '已排除' });
@@ -45,9 +61,11 @@ describe('groupEntries', () => {
     expect(groupEntries(rows, true).normal).toEqual(rows);
   });
 
-
   it('puts manual_review entries into review group', () => {
-    const groups = groupEntries([entry({ Action: 'manual_review' }), entry({ ExternalID: 'c-2', Action: 'manual_review' })]);
+    const groups = groupEntries([
+      entry({ Action: 'manual_review' }),
+      entry({ ExternalID: 'c-2', Action: 'manual_review' }),
+    ]);
     expect(groups.review).toHaveLength(2);
     expect(groups.normal).toHaveLength(0);
   });
@@ -70,13 +88,27 @@ describe('groupEntries', () => {
     expect(groups.sublet).toHaveLength(1);
   });
 
-  it('puts expiring unqualified orders into expiring group', () => {
-    const groups = groupEntries([entry({ Kind: 'order', ExternalID: 'o-2', Eligible: false, Expiring: true })]);
-    expect(groups.expiring).toHaveLength(1);
+  it('hides expiring unqualified orders from the soon-due 0CD group', () => {
+    const order = entry({ Kind: 'order', ExternalID: 'o-2', Eligible: false, Expiring: true });
+    const groups = groupEntries([order]);
+    expect(groups.expiring).toHaveLength(0);
+    expect(groups.sublet).toHaveLength(0);
+    expect(groups.normal).toHaveLength(0);
+    expect(groups.review).toHaveLength(0);
+    expect(groups.delivery).toHaveLength(0);
+  });
+
+  it('puts soon-due 0CD listings into the expiring group', () => {
+    const listing = entry({ ExternalID: 'c-due', Channel: 'zero_cd', Expiring: true });
+    const groups = groupEntries([listing]);
+    expect(groups.expiring).toEqual([listing]);
+    expect(groups.sublet).toHaveLength(0);
   });
 
   it('excludes non-expiring unqualified orders from all groups', () => {
-    const groups = groupEntries([entry({ Kind: 'order', ExternalID: 'o-3', Eligible: false, Expiring: false })]);
+    const groups = groupEntries([
+      entry({ Kind: 'order', ExternalID: 'o-3', Eligible: false, Expiring: false }),
+    ]);
     expect(groups.normal).toHaveLength(0);
     expect(groups.sublet).toHaveLength(0);
     expect(groups.expiring).toHaveLength(0);
@@ -85,7 +117,13 @@ describe('groupEntries', () => {
 
   it('prioritizes review over sublet for expiring eligible orders with manual_review', () => {
     const groups = groupEntries([
-      entry({ Kind: 'order', ExternalID: 'o-4', Eligible: true, Expiring: true, Action: 'manual_review' }),
+      entry({
+        Kind: 'order',
+        ExternalID: 'o-4',
+        Eligible: true,
+        Expiring: true,
+        Action: 'manual_review',
+      }),
     ]);
     expect(groups.review).toHaveLength(1);
     expect(groups.sublet).toHaveLength(0);
@@ -123,5 +161,6 @@ describe('labels', () => {
   it('maps operations', () => {
     expect(operationLabel('reprice')).toBe('调价');
     expect(operationLabel('enable_sublet')).toBe('开启转租');
+    expect(operationLabel('urge_delivery')).toBe('催发货');
   });
 });

@@ -577,20 +577,32 @@ func TestGetLeaseIncome(t *testing.T) {
 // B5: RunLeaseOnce / SetLeasePaused
 // ---------------------------------------------------------------------------
 
+func (*mockReader) RepricePrecheckChannel(context.Context, string, platform.LeaseChannel) (*platform.RepriceTerms, error) {
+	return &platform.RepriceTerms{ZeroCD: &platform.ZeroCDTerms{Switch: 1, PricingType: 0, PricingMinPercent: 95, HasPricingType: true, HasMinCoefficient: true}}, nil
+}
+
 type svcWriter struct {
-	receipt platform.Receipt
-	err     error
-	calls   int
+	repriceZero, listZero *platform.ListZeroCDConfig
+	receipt               platform.Receipt
+	err                   error
+	calls                 int
+	urged                 []string
 }
 
 func (w *svcWriter) Reprice(ctx context.Context, req platform.RepriceRequest) (platform.Receipt, error) {
+	w.repriceZero = req.ZeroCD
 	w.calls++
 	return w.receipt, w.err
 }
 func (w *svcWriter) ListAsset(ctx context.Context, req platform.ListRequest) (platform.Receipt, error) {
+	w.listZero = req.ZeroCD
 	return w.receipt, w.err
 }
 func (w *svcWriter) EnableSublet(ctx context.Context, req platform.SubletRequest) (platform.Receipt, error) {
+	return w.receipt, w.err
+}
+func (w *svcWriter) UrgeDelivery(ctx context.Context, req platform.UrgeDeliveryRequest) (platform.Receipt, error) {
+	w.urged = append(w.urged, req.OrderID)
 	return w.receipt, w.err
 }
 
@@ -842,6 +854,11 @@ func TestRunLeaseOnce_AllOps(t *testing.T) {
 	if !ops["reprice"] || !ops["list_asset"] || !ops["enable_sublet"] {
 		t.Fatalf("expected all three operations, got %v", ops)
 	}
+	for _, cfg := range []*platform.ListZeroCDConfig{writer.repriceZero, writer.listZero} {
+		if cfg == nil || cfg.PricingType != 0 || cfg.PricingMinPercent != 95 {
+			t.Fatalf("missing inline config: %+v", cfg)
+		}
+	}
 	// 资产目标转为挂单
 	targets, _ := o.FindLeaseTargetsByAccount(acc.ID)
 	foundListing := false
@@ -852,6 +869,72 @@ func TestRunLeaseOnce_AllOps(t *testing.T) {
 	}
 	if !foundListing {
 		t.Fatalf("expected asset target converted, got %+v", targets)
+	}
+}
+
+func TestRefreshLeaseStateRecordsTrend(t *testing.T) {
+	snap := baseSnap()
+	snap.LeasedOut = []platform.LeaseOrder{{OrderID: "o-1", ReferencePrice: 100000, DailyRentFen: int64p(120)}}
+	reader := &mockReader{snap: snap}
+	svc, o := mkService(t, reader)
+	acc := mkAccount(o, platform.PlatformYoupin)
+	policies := svcPolicies(acc)
+	if err := o.CreateLeasePolicy(&policies[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
+		t.Fatalf("RefreshLeaseState: %v", err)
+	}
+	rows, err := svc.ListLeaseTrend(acc.ID)
+	if err != nil || len(rows) != 1 || rows[0].Orders != 1 || rows[0].RentFen != 120 || rows[0].ValueFen != 100000 || rows[0].Permille == nil || *rows[0].Permille != 1.2 {
+		t.Fatalf("trend rows: %+v err=%v", rows, err)
+	}
+}
+
+func TestRefreshLeaseStateRecordsTrendWithMarketValueFallback(t *testing.T) {
+	snap := baseSnap()
+	snap.LeasedOut = []platform.LeaseOrder{{OrderID: "o-1", TemplateID: "42", DailyRentFen: int64p(120)}}
+	reader := &mockReader{snap: snap}
+	svc, o := mkService(t, reader)
+	acc := mkAccount(o, platform.PlatformYoupin)
+	policies := svcPolicies(acc)
+	if err := o.CreateLeasePolicy(&policies[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.UpsertGoodsPrice(&model.GoodsPrice{GoodID: 1, VariantKey: "", Name: "AK-47 | Redline", MarketHashName: "AK-47 | Redline", YyypID: 42, YyypSellPrice: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
+		t.Fatalf("RefreshLeaseState: %v", err)
+	}
+	rows, err := svc.ListLeaseTrend(acc.ID)
+	if err != nil || len(rows) != 1 || rows[0].RentFen != 120 || rows[0].ValueFen != 100000 || rows[0].Permille == nil || *rows[0].Permille != 1.2 {
+		t.Fatalf("trend rows: %+v err=%v", rows, err)
+	}
+}
+
+func TestUrgeLeaseDelivery(t *testing.T) {
+	writer := &svcWriter{receipt: platform.Receipt{Status: platform.ReceiptAccepted, Items: []platform.ItemResult{{ResourceKey: "o-1", Status: platform.ReceiptAccepted}}}}
+	// No reader snapshot should be needed for a manual urge; the platform
+	// button check is enforced inside UrgeDelivery.
+	svc, o := mkServiceFull(t, nil, writer)
+	acc := mkAccount(o, platform.PlatformYoupin)
+	if err := svc.UrgeLeaseDelivery(context.Background(), acc.ID, " o-1 "); err != nil {
+		t.Fatalf("UrgeLeaseDelivery: %v", err)
+	}
+	if len(writer.urged) != 1 || writer.urged[0] != "o-1" {
+		t.Fatalf("expected one urge for o-1, got %v", writer.urged)
+	}
+	if err := svc.UrgeLeaseDelivery(context.Background(), acc.ID, "   "); err == nil {
+		t.Fatal("empty order ID must be rejected")
+	}
+	writer.receipt = platform.Receipt{Status: platform.ReceiptRejected, Items: []platform.ItemResult{{ResourceKey: "o-1", Status: platform.ReceiptRejected, Reason: "按钮不可用"}}}
+	if err := svc.UrgeLeaseDelivery(context.Background(), acc.ID, "o-1"); err == nil {
+		t.Fatal("expected platform rejection error")
+	}
+	writer.receipt = platform.Receipt{Status: platform.ReceiptUnknown, Items: []platform.ItemResult{{ResourceKey: "o-1", Status: platform.ReceiptUnknown}}}
+	if err := svc.UrgeLeaseDelivery(context.Background(), acc.ID, "o-1"); err == nil {
+		t.Fatal("expected unknown-outcome error")
 	}
 }
 
@@ -1222,6 +1305,38 @@ func TestSaveLeaseSettings_TemplatePricingRows(t *testing.T) {
 		{ScopeType: model.LeaseScopeTemplate, ScopeID: "t", PricingMode: "bogus"},
 	}); err == nil {
 		t.Fatal("expected error for bogus pricing mode")
+	}
+}
+
+func TestSaveLeaseSettings_UrgeIntervalValidation(t *testing.T) {
+	svc, o := mkService(t, nil)
+	acc := mkAccount(o, platform.PlatformYoupin)
+	base := svcPolicies(acc)[0]
+	base.CycleMinutes = 30
+	base.Timezone = "Asia/Shanghai"
+	base.UrgeIntervalMinutes = 0
+	if err := svc.SaveLeaseSettings(base, nil, nil, nil, nil); err != nil {
+		t.Fatalf("default urge interval save: %v", err)
+	}
+	rows, _ := svc.ListLeasePolicies(acc.ID)
+	if len(rows) != 1 || rows[0].UrgeIntervalMinutes != 60 {
+		t.Fatalf("expected default urge interval 60, got %+v", rows)
+	}
+	for _, bad := range []int64{1, 30} {
+		p := rows[0]
+		p.UrgeIntervalMinutes = bad
+		if err := svc.SaveLeaseSettings(p, nil, nil, nil, nil); err == nil {
+			t.Fatalf("urge interval %d must be rejected", bad)
+		}
+	}
+	p := rows[0]
+	p.UrgeIntervalMinutes = 31
+	if err := svc.SaveLeaseSettings(p, nil, nil, nil, nil); err != nil {
+		t.Fatalf("urge interval 31 should be accepted: %v", err)
+	}
+	rows, _ = svc.ListLeasePolicies(acc.ID)
+	if len(rows) != 1 || rows[0].UrgeIntervalMinutes != 31 {
+		t.Fatalf("urge interval not persisted: %+v", rows)
 	}
 }
 

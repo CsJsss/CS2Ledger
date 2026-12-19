@@ -19,6 +19,9 @@ import (
 
 // LeaseInterface is the lease-automation service surface exposed to Wails.
 type LeaseInterface interface {
+	ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error)
+	// GetLeaseActiveAnalysis returns the current leased-out snapshot for analysis.
+	GetLeaseActiveAnalysis(ctx context.Context, accountID uint) (*LeaseActiveAnalysis, error)
 	PreviewLeasePlan(ctx context.Context, accountID uint) (*LeasePreview, error)
 	// RunLeaseOnce 执行一轮托管（先回查未决动作，再快照+计划+执行）。
 	RunLeaseOnce(ctx context.Context, accountID uint) (*LeasePreview, error)
@@ -36,6 +39,8 @@ type LeaseInterface interface {
 	SaveLeaseSettings(p model.LeasePolicy, categories, items, excludes []string, templates []model.LeasePolicy) error
 	SaveLeasePolicy(p model.LeasePolicy) error
 	ListLeaseActions(accountID uint, limit int) ([]model.LeaseAction, error)
+	// UrgeLeaseDelivery reminds the previous renter to ship a sublet order.
+	UrgeLeaseDelivery(ctx context.Context, accountID uint, orderID string) error
 }
 
 // LeasePreview is the result of one preview round.
@@ -169,6 +174,7 @@ func (s *service) PreviewLeasePlan(ctx context.Context, accountID uint) (*LeaseP
 	if err != nil {
 		return nil, fmt.Errorf("lease snapshot: %w", err)
 	}
+	s.recordTrend(accountID, &snap)
 	s.logSnapshot(accountID, snap, false)
 	prev, err := s.orm.FindLeaseTargetsByAccount(accountID)
 	if err != nil {
@@ -238,6 +244,7 @@ func (s *service) runRound(ctx context.Context, accountID uint, simulationOnly b
 	if err != nil {
 		return nil, fmt.Errorf("lease snapshot: %w", err)
 	}
+	s.recordTrend(accountID, &snap)
 	s.logSnapshot(accountID, snap, simulation)
 	prev, err := s.orm.FindLeaseTargetsByAccount(accountID)
 	if err != nil {
@@ -403,6 +410,7 @@ func (s *service) RefreshLeaseState(ctx context.Context, accountID uint) error {
 	if err != nil {
 		return fmt.Errorf("lease snapshot: %w", err)
 	}
+	s.recordTrend(accountID, &snap)
 	prev, err := s.orm.FindLeaseTargetsByAccount(accountID)
 	if err != nil {
 		return err
@@ -435,6 +443,7 @@ func (s *service) RecheckOrders(ctx context.Context, accountID uint) error {
 	if err != nil {
 		return fmt.Errorf("lease order snapshot: %w", err)
 	}
+	s.recordTrend(accountID, &snap)
 	prev, err := s.orm.FindLeaseTargetsByAccount(accountID)
 	if err != nil {
 		return err
@@ -476,6 +485,52 @@ func (s *service) RecheckOrders(ctx context.Context, accountID uint) error {
 	}
 	// candidates not in leased-out (unknown state) are left untouched
 	return s.orm.SaveLeaseRound(updates, nil)
+}
+
+// UrgeLeaseDelivery sends a manual delivery reminder for one sublet order
+// that is still waiting for the previous renter to ship.
+func (s *service) UrgeLeaseDelivery(ctx context.Context, accountID uint, orderID string) error {
+	lock := s.accountLock(accountID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	orderID = strings.TrimSpace(orderID)
+	if orderID == "" {
+		return errors.New("订单 ID 不能为空")
+	}
+	acc, err := s.orm.FindAccountByID(accountID)
+	if err != nil {
+		return fmt.Errorf("account not found: %w", err)
+	}
+	writer, err := s.writers(acc)
+	if err != nil {
+		return err
+	}
+	urger, ok := writer.(platform.LeaseUrger)
+	if !ok {
+		return fmt.Errorf("平台不支持催发货")
+	}
+	receipt, err := urger.UrgeDelivery(ctx, platform.UrgeDeliveryRequest{OrderID: orderID})
+	if err != nil {
+		return fmt.Errorf("催发货结果未知，请先在悠悠核对: %w", err)
+	}
+	if receipt.Status == platform.ReceiptAccepted || receipt.Status == platform.ReceiptRejected || receipt.Status == platform.ReceiptUnknown {
+		if uerr := s.orm.UpdateLeaseTargetLastUrgeAt(accountID, orderID, s.now().UnixMilli()); uerr != nil && s.log != nil {
+			s.log.Warn("lease: update last urge failed", "account_id", accountID, "order_id", orderID, "err", uerr)
+		}
+	}
+	switch receipt.Status {
+	case platform.ReceiptAccepted:
+		return nil
+	case platform.ReceiptRejected:
+		reason := "平台拒绝"
+		if len(receipt.Items) > 0 && receipt.Items[0].Reason != "" {
+			reason = receipt.Items[0].Reason
+		}
+		return fmt.Errorf("催发货未执行: %s", reason)
+	default:
+		return errors.New("催发货结果未知，请先在悠悠核对")
+	}
 }
 
 func (s *service) GetLeaseIncome(accountID uint, fromMs, toMs int64) (*LeaseIncome, error) {
@@ -581,6 +636,9 @@ func normalizeAndValidatePolicy(p *model.LeasePolicy) error {
 	if p.ScopeType == model.LeaseScopeAccount && p.LongLeaseDays == 0 {
 		p.LongLeaseDays = model.LeaseDefaultLongLeaseDays
 	}
+	if p.ScopeType == model.LeaseScopeAccount && p.UrgeIntervalMinutes == 0 {
+		p.UrgeIntervalMinutes = model.LeaseDefaultUrgeIntervalMin
+	}
 	applyDepositDefaults(p)
 	return validatePolicy(*p)
 }
@@ -646,6 +704,14 @@ func validatePolicy(p model.LeasePolicy) error {
 	if p.ScopeType == model.LeaseScopeAccount && p.LongLeaseDays != 0 &&
 		(p.LongLeaseDays < 22 || p.LongLeaseDays > 100) {
 		return errors.New("长租天数必须在 22–100 之间")
+	}
+	if p.ScopeType == model.LeaseScopeAccount {
+		if p.UrgeIntervalMinutes == 0 {
+			p.UrgeIntervalMinutes = model.LeaseDefaultUrgeIntervalMin
+		}
+		if p.UrgeIntervalMinutes <= model.LeaseUrgeCooldownMinutes {
+			return errors.New("自动催发货间隔必须大于 30 分钟")
+		}
 	}
 	return nil
 }
@@ -736,8 +802,8 @@ func validateManagedActivation(p model.LeasePolicy) error {
 	if !p.Enabled || p.Mode != model.LeaseModeManaged {
 		return nil
 	}
-	if !p.AuthListNormal && !p.AuthRepriceNormal {
-		return errors.New("真实托管至少需要授权普通出租上架或调价")
+	if !p.AuthListNormal && !p.AuthRepriceNormal && !p.AuthRepriceSublet && !p.AuthEnableSublet {
+		return errors.New("真实托管至少需要授权一项租赁操作")
 	}
 	if p.AuthListNormal && p.CompensationType == nil {
 		return errors.New("真实自动上架需要明确选择赔付代码")
@@ -762,12 +828,12 @@ func previewActions(accountID uint, revision int64, entries []PlanEntry) []model
 	var actions []model.LeaseAction
 	for _, e := range entries {
 		switch e.Action {
-		case "reprice", "enable_sublet", "list_asset":
+		case "reprice", "enable_sublet", "list_asset", "urge_delivery":
 			actions = append(actions, model.LeaseAction{
 				ActionID: uuid.NewString(), RunID: runID, AccountID: accountID, ItemName: e.ItemName, AssetID: e.AssetID,
 				ResourceKey: e.ExternalID, Operation: e.Action, Status: "preview", PolicyRevision: revision,
 				BeforeJSON:  mustJSON(map[string]any{"short": e.CurrentShortFen, "long": e.CurrentLongFen}),
-				DesiredJSON: mustJSON(map[string]any{"short": e.SuggestedShortFen, "long": e.SuggestedLongFen, "deposit": e.DepositFen, "reference": e.ReferenceFen, "floor": e.RentFloorFen}),
+				DesiredJSON: mustJSON(map[string]any{"zeroCD": e.EnableZeroCD, "short": e.SuggestedShortFen, "long": e.SuggestedLongFen, "deposit": e.DepositFen, "reference": e.ReferenceFen, "floor": e.RentFloorFen}),
 			})
 		}
 	}

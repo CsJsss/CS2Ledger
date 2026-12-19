@@ -37,9 +37,11 @@ it('keeps a managed run and its snapshot across navigation for that account only
   vi.useFakeTimers();
   // Node defaults to no garbage collection. Match the browser's five-minute timeout.
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 5 * 60_000 } } });
-  const run = vi.spyOn(wails, 'RunLeaseOnce').mockResolvedValue(
-    leaseauto.LeasePreview.createFrom({ AccountID: 7, CollectedAt: Date.now() }),
-  );
+  const run = vi
+    .spyOn(wails, 'RunLeaseOnce')
+    .mockResolvedValue(
+      leaseauto.LeasePreview.createFrom({ AccountID: 7, CollectedAt: Date.now() }),
+    );
   let start!: ReturnType<typeof useLeaseRun>['mutateAsync'];
   function RunControl() {
     start = useLeaseRun(7).mutateAsync;
@@ -91,6 +93,56 @@ it.each([
   const page = renderRental(7, mode);
   expect(page.match(/>(立即预览|立即模拟|立即执行托管)</g)).toEqual([`>${label}<`]);
   expect(page).toContain(`点击右上角「${label}」`);
+});
+
+it('offers to urge delivery for sublet orders waiting on the previous renter', () => {
+  const page = renderRental(7, 'preview', {
+    Policies: [],
+    Entries: [
+      {
+        Kind: 'order',
+        ExternalID: 'o-1',
+        ItemName: 'AK-47 | Redline',
+        DeliveryState: 'sublet_pending',
+        Action: 'none',
+        Reason: '转租待老租客发货',
+      },
+    ],
+  });
+  expect(page).toContain('待老租客发货');
+  expect(page).toContain('催发货');
+});
+
+it('keeps pause controls and channel-aware labels for expiring listings', () => {
+  const page = renderRental(7, 'preview', {
+    Policies: [],
+    Entries: [
+      {
+        Kind: 'listing',
+        ExternalID: 'c-lease',
+        ItemName: 'AK-47 | Redline',
+        Channel: 'lease',
+        Expiring: true,
+        Action: 'none',
+        Reason: '',
+        PausedReason: '',
+      },
+      {
+        Kind: 'listing',
+        ExternalID: 'c-zero',
+        ItemName: 'M4A1-S | Guardian',
+        Channel: 'zero_cd',
+        Expiring: true,
+        Action: 'none',
+        Reason: '',
+        PausedReason: '用户手动暂停',
+      },
+    ],
+  });
+  expect(page).toContain('临期普通挂单');
+  expect(page).toContain('临期 0CD 挂单');
+  expect(page).toContain('暂停托管');
+  expect(page).toContain('恢复托管');
 });
 
 it('shows the per-asset deposit and multiplier range', () => {

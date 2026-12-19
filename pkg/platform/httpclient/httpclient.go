@@ -3,6 +3,7 @@ package httpclient
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,10 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 )
+
+// ErrRateLimitWait marks a failure to acquire the local rate-limiter token;
+// the request was never sent.
+var ErrRateLimitWait = errors.New("rate limit")
 
 const (
 	DefaultTimeout          = 30 * time.Second
@@ -107,7 +112,7 @@ func New(opts ...Option) *Client {
 func (c *Client) DoRequest(ctx context.Context, method, path string, query map[string]string, body []byte, headers http.Header) (int, []byte, error) {
 	if c.rateLimiter != nil {
 		if err := c.rateLimiter.acquire(ctx); err != nil {
-			return 0, nil, fmt.Errorf("rate limit: %w", err)
+			return 0, nil, fmt.Errorf("%w: %v", ErrRateLimitWait, err)
 		}
 	}
 
@@ -156,7 +161,7 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, query map[s
 func (c *Client) DoRequestNoRetry(ctx context.Context, method, path string, query map[string]string, body []byte, headers http.Header) (int, []byte, error) {
 	if c.rateLimiter != nil {
 		if err := c.rateLimiter.acquire(ctx); err != nil {
-			return 0, nil, fmt.Errorf("rate limit: %w", err)
+			return 0, nil, fmt.Errorf("%w: %v", ErrRateLimitWait, err)
 		}
 	}
 	return c.doRequestOnce(ctx, method, path, query, body, headers)

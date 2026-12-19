@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import LeaseDepositFields from './LeaseDepositFields';
-import {
-  depositDraft,
-  MIN_DEPOSIT_BP,
-  parseDeposit,
-  type DepositDraft,
-} from '../lib/leaseDeposit';
+import { depositDraft, MIN_DEPOSIT_BP, parseDeposit, type DepositDraft } from '../lib/leaseDeposit';
 import Autocomplete from '@mui/material/Autocomplete';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -133,7 +128,7 @@ export default function LeasePolicyDialog({
   const labels = useMemo(() => {
     const names = new Map(Object.entries(assets.data ?? {}));
     for (const e of preview?.Entries ?? [])
-      if (e.AssetID && e.ItemName) names.set(e.AssetID, e.ItemName);
+      if (e.AssetID && e.ItemName && !names.has(e.AssetID)) names.set(e.AssetID, e.ItemName);
     return names;
   }, [assets.data, preview]);
   const [authEnableSublet, setAuthEnableSublet] = useState(false);
@@ -169,6 +164,7 @@ export default function LeasePolicyDialog({
   const [cycleMinutes, setCycleMinutes] = useState('30');
   const [timezone, setTimezone] = useState('Asia/Shanghai');
   const [roundCap, setRoundCap] = useState('30');
+  const [urgeIntervalMinutes, setUrgeIntervalMinutes] = useState('60');
 
   const [categoryKnife, setCategoryKnife] = useState(false);
   const [categoryGloves, setCategoryGloves] = useState(false);
@@ -214,10 +210,13 @@ export default function LeasePolicyDialog({
       })),
     );
     setMaxDays(String(accountPolicy?.maxDays || 30));
-    setCompensation(accountPolicy?.compensationType == null ? '' : String(accountPolicy.compensationType));
+    setCompensation(
+      accountPolicy?.compensationType == null ? '' : String(accountPolicy.compensationType),
+    );
     setCycleMinutes(String(accountPolicy?.cycleMinutes ?? 30));
     setTimezone(accountPolicy?.timezone || 'Asia/Shanghai');
     setRoundCap(String(accountPolicy?.roundCap ?? 30));
+    setUrgeIntervalMinutes(String(accountPolicy?.urgeIntervalMinutes ?? 60));
 
     setCategoryKnife(
       scopePolicies.some((p) => p.scopeType === 'category' && p.scopeId === 'knife'),
@@ -246,7 +245,10 @@ export default function LeasePolicyDialog({
     setTemplatePricing(
       scopePolicies
         .filter((p) => p.scopeType === 'template' && !isFreeRentRow(p))
-        .map((p) => `${p.scopeId} ${p.pricingMode || 'median5'}${p.maxDailyRentFen ? ' ' + fenToYuanText(p.maxDailyRentFen) : ''}`)
+        .map(
+          (p) =>
+            `${p.scopeId} ${p.pricingMode || 'median5'}${p.maxDailyRentFen ? ' ' + fenToYuanText(p.maxDailyRentFen) : ''}`,
+        )
         .join('\n'),
     );
     setFreeRentTemplates(
@@ -276,6 +278,7 @@ export default function LeasePolicyDialog({
     setMaxDays(String(p.maxDays));
     setCycleMinutes(String(p.cycleMinutes));
     setRoundCap(String(p.roundCap));
+    setUrgeIntervalMinutes(String(p.urgeIntervalMinutes ?? 60));
     setTimezone(p.timezone);
     setIncludeNames(p.includeNames);
     setExcludeNames(p.excludeNames);
@@ -299,8 +302,15 @@ export default function LeasePolicyDialog({
       setError('请先确认真实托管会向悠悠提交已授权的出租和转租操作。');
       return;
     }
-    if (enabled && mode === 'managed' && !authList && !authRepriceNormal) {
-      setError('请选择至少一项普通出租自动操作。');
+    if (
+      enabled &&
+      mode === 'managed' &&
+      !authList &&
+      !authRepriceNormal &&
+      !authRepriceSublet &&
+      !authEnableSublet
+    ) {
+      setError('请选择至少一项租赁自动操作。');
       return;
     }
     const minFen = minYuan.trim() ? yuanToFenText(minYuan) : 0;
@@ -339,6 +349,11 @@ export default function LeasePolicyDialog({
         return;
       }
       depositOverrides.push({ assetId: o.assetId, ...custom });
+    }
+    const urgeIntervalNum = Number(urgeIntervalMinutes);
+    if (!Number.isInteger(urgeIntervalNum) || urgeIntervalNum <= 30) {
+      setError('自动催发货间隔必须为大于 30 的整数分钟');
+      return;
     }
     const maxDaysNum = Number(maxDays);
     if (!Number.isInteger(maxDaysNum) || maxDaysNum <= 0) {
@@ -413,6 +428,7 @@ export default function LeasePolicyDialog({
           cycleMinutes: Number(cycleMinutes),
           timezone,
           roundCap: Number(roundCap),
+          urgeIntervalMinutes: urgeIntervalNum,
         } as model.LeasePolicy,
       },
       {
@@ -499,7 +515,12 @@ export default function LeasePolicyDialog({
         </FormHelperText>
         {enabled && mode === 'managed' && (
           <FormControlLabel
-            control={<Checkbox checked={confirmManaged} onChange={(_, checked) => setConfirmManaged(checked)} />}
+            control={
+              <Checkbox
+                checked={confirmManaged}
+                onChange={(_, checked) => setConfirmManaged(checked)}
+              />
+            }
             label="我确认保存后会真实提交已授权的出租和转租操作"
           />
         )}
@@ -529,16 +550,13 @@ export default function LeasePolicyDialog({
                 onChange={(e) => setAuthRepriceSublet(e.target.checked)}
               />
             }
-            label="转租挂单自动调价"
+            label="转租挂单自动调价（含即将到期的 0CD 商品）"
           />
           <FormControlLabel
             control={
-              <Checkbox
-                checked={authEnableSublet}
-                onChange={(_, v) => setAuthEnableSublet(v)}
-              />
+              <Checkbox checked={authEnableSublet} onChange={(_, v) => setAuthEnableSublet(v)} />
             }
-            label="开启 0CD 转租（适用于本账号符合条件且未排除的订单）"
+            label="开启 0CD 转租（上架和调价时同步开启，已有合资格订单仍可单独开启）"
           />
         </Box>
         <Divider sx={{ my: 1 }} />
@@ -654,7 +672,7 @@ export default function LeasePolicyDialog({
         <Typography variant="subtitle2" sx={{ mb: 1 }}>
           调度
         </Typography>
-        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 1, mb: 1 }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 1, mb: 1 }}>
           <TextField
             fullWidth
             size="small"
@@ -676,9 +694,17 @@ export default function LeasePolicyDialog({
             value={roundCap}
             onChange={(e) => setRoundCap(e.target.value)}
           />{' '}
+          <TextField
+            fullWidth
+            size="small"
+            label="催发货间隔（分钟，须大于 30）"
+            value={urgeIntervalMinutes}
+            onChange={(e) => setUrgeIntervalMinutes(e.target.value)}
+          />
           <FormHelperText sx={{ gridColumn: '1/-1' }}>
             每 {cycleMinutes} 分钟检查一次，模拟或托管时每个账号最多处理 {roundCap}{' '}
-            件，超出的下轮重新计算。预览不限件数。
+            件，超出的下轮重新计算。托管模式下会自动催发货，距上次催发货超过{' '}
+            {urgeIntervalMinutes || '—'} 分钟才会再次发送（默认 60，必须大于 30）。预览不限件数。
           </FormHelperText>
         </Box>
         <Divider sx={{ my: 1 }} />
@@ -740,10 +766,10 @@ export default function LeasePolicyDialog({
           size="small"
           multiline
           minRows={2}
-          label="免费租模板（每行一个模板 ID）"
+          label="免费租模板（每行一个模板 ID 或名称规则）"
           value={freeRentTemplates}
           onChange={(e) => setFreeRentTemplates(e.target.value)}
-          helperText={`用户标记：该类模板强制贴地策略（市场最低减 0.01 元）并封顶 ¥${(FREE_RENT_CAP_FEN / 100).toFixed(2)}`}
+          helperText={`用户标记：模板 ID 或名称通配（如 M4A1消音版 | 渐变之色*）；强制贴地策略（市场最低减 0.01 元）并封顶 ¥${(FREE_RENT_CAP_FEN / 100).toFixed(2)}`}
           sx={{ mb: 1 }}
         />
         <TextField
@@ -821,7 +847,7 @@ export default function LeasePolicyDialog({
         <Divider sx={{ my: 1 }} />
         <Alert severity={mode === 'managed' ? 'warning' : 'info'}>
           {mode === 'managed'
-            ? '转租挂单调价可能关闭挂单的 0CD 配置，请在悠悠核对并按需重新开启。订单开启转租无法保证恢复挂单配置。暂不支持租售同挂调价和上架时开启 0CD。'
+            ? '勾选开启 0CD 后，上架和调价会同时提交动态定价配置并回查开关；新上架默认系数 95，已有挂单沿用预检返回的当前系数。未勾选时转租调价可能关闭 0CD。暂不支持租售同挂调价。'
             : '预览与模拟不会向市场提交操作。0CD 转租按平台最低定价比例开启，开启后的实际价格请在悠悠核对。'}
         </Alert>
         <FormHelperText>
@@ -831,7 +857,11 @@ export default function LeasePolicyDialog({
       <DialogActions>
         <Button onClick={onClose}>取消</Button>
         <Button variant="contained" onClick={handleSave} disabled={save.isPending}>
-          {mode === 'simulation' && enabled ? '保存并模拟' : mode === 'managed' && enabled ? '保存并开启真实托管' : '保存策略'}
+          {mode === 'simulation' && enabled
+            ? '保存并模拟'
+            : mode === 'managed' && enabled
+              ? '保存并开启真实托管'
+              : '保存策略'}
         </Button>
       </DialogActions>
     </Dialog>

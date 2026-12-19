@@ -47,7 +47,7 @@ func (s *service) simulate(ctx context.Context, reader platform.LeaseReader, pol
 	for i := range entries {
 		e := &entries[i]
 		switch e.Action {
-		case "list_asset", "reprice", "enable_sublet":
+		case "list_asset", "reprice", "enable_sublet", "urge_delivery":
 		default:
 			continue
 		}
@@ -87,7 +87,7 @@ func (s *service) simulate(ctx context.Context, reader platform.LeaseReader, pol
 		if reason == "" && entry.Action == "reprice" {
 			reason = simulateRepricePrecheck(ctx, reader, *entry)
 		}
-		if reason == "" && entry.Action != "enable_sublet" {
+		if reason == "" && entry.Action != "enable_sublet" && entry.Action != "urge_delivery" {
 			age := s.executor.now().UnixMilli() - entry.QuotedAt
 			if entry.QuotedAt <= 0 || age < 0 || age > DefaultPricingConfig().QuoteMaxAgeMs {
 				reason = "行情已失效"
@@ -103,6 +103,9 @@ func (s *service) simulate(ctx context.Context, reader platform.LeaseReader, pol
 			}
 			if entry.Action == "enable_sublet" {
 				a.Reason = "0CD 资格复查通过，未验证平台定价，未提交"
+			}
+			if entry.Action == "urge_delivery" {
+				a.Reason = "催发货条件复查通过，未提交"
 			}
 			entry.Reason = a.Reason
 		}
