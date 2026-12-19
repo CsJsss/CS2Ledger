@@ -11,11 +11,24 @@ import (
 
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
 	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
+	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
 )
 
 func TestBalanceIgnoresWithdrawalDisplayFlags(t *testing.T) {
 	for _, wrapped := range []bool{false, true} {
 		f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/common/ClientInfo/AndroidInfo":
+				writeJSON(w, map[string]any{"Code": 0})
+				return
+			case "/api/deviceW2":
+				// A failed handshake must not attach a fabricated device credential.
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if r.Header.Get("uk") != "" {
+				t.Error("unexpected UK after failed device handshake")
+			}
 			var data any = map[string]any{"availableTotalAmount": "4.50", "frozeTotalAmount": "3.00", "tradeOnlyTotalAmount": "2", "purchaseBalance": "1.01", "showBankCardWithdraw": true}
 			if wrapped {
 				b, _ := json.Marshal(data)
@@ -24,7 +37,6 @@ func TestBalanceIgnoresWithdrawalDisplayFlags(t *testing.T) {
 			writeJSON(w, map[string]any{"code": 0, "data": data})
 		})
 		c := f.client()
-		c.uk, c.ukTime = "test", time.Now()
 		balance, err := c.GetBalance(t.Context())
 		if err != nil || balance.Available != 4.5 || balance.Frozen != 3 || balance.Instant != 2 || balance.Purchase != 1.01 {
 			t.Fatalf("wrapped %v: %+v, %v", wrapped, balance, err)
@@ -132,7 +144,7 @@ func TestListingCodeTakesPrecedenceOverMalformedData(t *testing.T) {
 	if complete || err == nil || !strings.Contains(err.Error(), "0CD 转租挂单第 1 页") || !strings.Contains(err.Error(), "code=3060") {
 		t.Fatalf("complete=%t err=%v", complete, err)
 	}
-	if !strings.Contains(log.String(), zeroListPath) || !strings.Contains(log.String(), "code=3060") || strings.Contains(log.String(), c.token) {
+	if !strings.Contains(log.String(), zeroListPath) || !strings.Contains(log.String(), "code=3060") || strings.Contains(log.String(), "test-token") {
 		t.Fatalf("unexpected log %q", log.String())
 	}
 }
@@ -354,11 +366,27 @@ func TestLeaseHTTPErrorOmitsResponseBody(t *testing.T) {
 		http.Error(w, "private account data", http.StatusForbidden)
 	})
 	c := f.client()
-	_, readErr := c.leaseDo(t.Context(), "/read", nil)
-	_, writeErr := c.leaseDoWrite(t.Context(), http.MethodPost, "/write", nil)
+	_, readErr := c.leaseDo(t.Context(), sdk.OpListListings(), nil)
+	_, writeErr := c.leaseDo(t.Context(), sdk.OpChangeLeasePrice(), nil)
 	for _, err := range []error{readErr, writeErr} {
 		if err == nil || !strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "private") {
 			t.Fatalf("expected only HTTP status in error, got %v", err)
 		}
+	}
+}
+
+func TestSDKWritesNeverRetry(t *testing.T) {
+	for _, op := range []sdk.Operation{sdk.OpChangeLeasePrice(), sdk.OpPublishLease(), sdk.OpEnableSublet()} {
+		t.Run(op.Path, func(t *testing.T) {
+			f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			})
+			_, err := f.client().leaseDo(t.Context(), op, map[string]any{})
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if !op.Write || err == nil || len(f.requests) != 1 {
+				t.Fatalf("write=%v, requests=%v, err=%v", op.Write, f.requests, err)
+			}
+		})
 	}
 }

@@ -13,6 +13,7 @@ help: ## Display this help.
 
 .PHONY: setup
 setup: install-wails ## Install all dev tools, dependencies, and git hooks.
+	git submodule update --init third_party/cs2-uuyp-sdk
 	go mod download
 	go install tool
 	cd frontend && npm ci

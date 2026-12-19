@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
+	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
 )
 
 const (
@@ -188,7 +189,7 @@ type leaseListingItem struct {
 
 // Snapshot reads all lease lists with per-source completeness flags.
 func (c *Client) Snapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
-	c.registerDevice()
+	c.registerDevice(ctx)
 	snap := platform.LeaseSnapshot{
 		CollectedAt: time.Now().UnixMilli(),
 		Complete:    map[platform.LeaseSource]bool{},
@@ -237,7 +238,7 @@ func (c *Client) Snapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
 // OrderSnapshot re-queries only the leased-out and sublet-candidate lists;
 // all other sources are marked incomplete.
 func (c *Client) OrderSnapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
-	c.registerDevice()
+	c.registerDevice(ctx)
 	snap := platform.LeaseSnapshot{
 		CollectedAt: time.Now().UnixMilli(),
 		Complete:    map[platform.LeaseSource]bool{},
@@ -301,9 +302,9 @@ func (c *Client) LeaseInventoryAssetShape(ctx context.Context, assetID string) (
 	body := map[string]any{
 		"pageIndex": 1, "pageSize": 1000,
 		"AppType": 4, "IsMerge": 0,
-		"Sessionid": c.deviceID,
+		"Sessionid": c.session.DeviceID(),
 	}
-	respBody, err := c.leaseDo(ctx, "/api/commodity/Inventory/GetUserInventoryDataListV3", body)
+	respBody, err := c.leaseDo(ctx, sdk.OpListInventory(), body)
 	if err != nil {
 		return "", err
 	}
@@ -339,13 +340,13 @@ func (c *Client) readInventory(ctx context.Context, refresh bool) ([]platform.Le
 	body := map[string]any{
 		"pageIndex": 1, "pageSize": 1000,
 		"AppType": 4, "IsMerge": 0,
-		"Sessionid": c.deviceID,
+		"Sessionid": c.session.DeviceID(),
 	}
 	if refresh {
 		body["IsRefresh"] = true
 		body["RefreshType"] = 2
 	}
-	respBody, err := c.leaseDo(ctx, "/api/commodity/Inventory/GetUserInventoryDataListV3", body)
+	respBody, err := c.leaseDo(ctx, sdk.OpListInventory(), body)
 	if err != nil {
 		return nil, false, err
 	}
@@ -451,7 +452,7 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, boo
 				"gameId": 730, "pageIndex": page, "pageSize": pageSize,
 				"sortType": 0, "keywords": "",
 			}
-			respBody, err := c.leaseDo(ctx, "/api/youpin/bff/trade/v1/order/lease/out/list", body)
+			respBody, err := c.leaseDo(ctx, sdk.OpListLeasedOut(), body)
 			if err != nil {
 				return leasePage[leaseOrderItem]{}, err
 			}
@@ -508,7 +509,7 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, boo
 // LeaseSubletCandidateShape exposes only the JSON field layout of a candidate.
 func (c *Client) LeaseSubletCandidateShape(ctx context.Context, orderID string) (string, error) {
 	body := map[string]any{"pageIndex": 1, "pageSize": 20}
-	respBody, err := c.leaseDo(ctx, "/api/youpin/bff/trade/v1/order/lease/sublet/canEnable/list", body)
+	respBody, err := c.leaseDo(ctx, sdk.OpListSubletCandidates(), body)
 	if err != nil {
 		return "", err
 	}
@@ -539,7 +540,7 @@ func (c *Client) LeaseSubletCandidateShape(ctx context.Context, orderID string) 
 func (c *Client) LeaseOrderShape(ctx context.Context, orderID string) (string, error) {
 	for page := 1; page <= 10; page++ {
 		body := map[string]any{"gameId": 730, "pageIndex": page, "pageSize": 50, "sortType": 0, "keywords": ""}
-		respBody, err := c.leaseDo(ctx, "/api/youpin/bff/trade/v1/order/lease/out/list", body)
+		respBody, err := c.leaseDo(ctx, sdk.OpListLeasedOut(), body)
 		if err != nil {
 			return "", err
 		}
@@ -573,7 +574,7 @@ func (c *Client) fetchSubletCandidates(ctx context.Context) ([]platform.SubletCa
 	raw, complete, err := fetchPaged(ctx, "sublet", pageSize,
 		func(ctx context.Context, page int) (leasePage[leaseSubletItem], error) {
 			body := map[string]any{"pageIndex": page, "pageSize": pageSize}
-			respBody, err := c.leaseDo(ctx, "/api/youpin/bff/trade/v1/order/lease/sublet/canEnable/list", body)
+			respBody, err := c.leaseDo(ctx, sdk.OpListSubletCandidates(), body)
 			if err != nil {
 				return leasePage[leaseSubletItem]{}, err
 			}
@@ -654,13 +655,13 @@ func itemNameWithWear(shotName, abradeStr string, abrade float64) string {
 }
 
 func (c *Client) LeaseListingShape(ctx context.Context, commodityID string, channel platform.LeaseChannel) (string, error) {
-	path := "/api/youpin/bff/new/commodity/v1/commodity/list/lease"
+	op := sdk.OpListListings()
 	if channel == platform.LeaseChannelZeroCD {
-		path = "/api/youpin/bff/new/commodity/v1/commodity/list/zeroCDLease"
+		op = sdk.OpListZeroCDListings()
 	}
 	for page := 1; page <= 10; page++ {
-		body := map[string]any{"pageIndex": page, "pageSize": 100, "whetherMerge": 0, "Sessionid": c.deviceID}
-		respBody, err := c.leaseDo(ctx, path, body)
+		body := map[string]any{"pageIndex": page, "pageSize": 100, "whetherMerge": 0, "Sessionid": c.session.DeviceID()}
+		respBody, err := c.leaseDo(ctx, op, body)
 		if err != nil {
 			return "", err
 		}
@@ -710,19 +711,19 @@ func optionalBool(v *bool) string {
 func (c *Client) fetchLeasedInventory(ctx context.Context, channel platform.LeaseChannel) ([]platform.LeaseListing, bool, error) {
 	const pageSize = 100
 	label := "普通挂单"
-	path := "/api/youpin/bff/new/commodity/v1/commodity/list/lease"
+	op := sdk.OpListListings()
 	if channel == platform.LeaseChannelZeroCD {
 		label = "0CD 转租挂单"
-		path = "/api/youpin/bff/new/commodity/v1/commodity/list/zeroCDLease"
+		op = sdk.OpListZeroCDListings()
 	}
 
 	raw, complete, err := fetchPaged(ctx, "listings_"+string(channel), pageSize,
 		func(ctx context.Context, page int) (leasePage[leaseListingItem], error) {
 			body := map[string]any{
 				"pageIndex": page, "pageSize": pageSize,
-				"whetherMerge": 0, "Sessionid": c.deviceID,
+				"whetherMerge": 0, "Sessionid": c.session.DeviceID(),
 			}
-			respBody, err := c.leaseDo(ctx, path, body)
+			respBody, err := c.leaseDo(ctx, op, body)
 			if err != nil {
 				return leasePage[leaseListingItem]{}, fmt.Errorf("%s第 %d 页请求失败: %w", label, page, err)
 			}
@@ -845,7 +846,7 @@ func maxDailyFen(it leaseListingItem) int64 {
 }
 
 func (c *Client) Quotes(ctx context.Context, key platform.QuoteKey) ([]platform.Quote, error) {
-	c.registerDevice()
+	c.registerDevice(ctx)
 	const pageSize = 50
 	raw, _, err := fetchPaged(ctx, "quotes", pageSize,
 		func(ctx context.Context, page int) (leasePage[leaseQuoteItem], error) {
@@ -855,12 +856,12 @@ func (c *Client) Quotes(ctx context.Context, key platform.QuoteKey) ([]platform.
 				"sortType": "1", "sortTypeKey": "LEASE_DEFAULT", "status": "20",
 				"stickerAbrade": 0, "stickersIsSort": false,
 				"templateId": key.TemplateID, "ultraLongLeaseMoreZones": 0,
-				"userId": c.userID, "Sessionid": c.deviceID,
+				"userId": c.userID, "Sessionid": c.session.DeviceID(),
 			}
 			if key.LongLeaseDays > 0 {
 				body["longLeaseDays"] = key.LongLeaseDays
 			}
-			respBody, err := c.leaseDo(ctx, "/api/homepage/v3/detail/commodity/list/lease", body)
+			respBody, err := c.leaseDo(ctx, sdk.OpListLeaseQuotes(), body)
 			if err != nil {
 				return leasePage[leaseQuoteItem]{}, err
 			}
@@ -1068,35 +1069,15 @@ func fetchPaged[T any](
 
 // leaseDo performs a request and rejects credential-level failures (session
 // expired / risk control) with a sentinel that aborts the snapshot.
-func (c *Client) leaseDo(ctx context.Context, path string, body map[string]any) ([]byte, error) {
-	status, respBody, err := c.doRequest(ctx, "POST", path, nil, body)
+func (c *Client) leaseDo(ctx context.Context, op sdk.Operation, body map[string]any) ([]byte, error) {
+	status, respBody, err := c.doRequest(ctx, op, nil, body)
 	if err != nil {
 		return nil, err
 	}
 	if status >= 400 {
 		return nil, fmt.Errorf("youpin lease API returned HTTP %d", status)
 	}
-	if err := c.checkAPIError(path, respBody); err != nil {
-		return nil, fmt.Errorf("%w: %v", errCredential, err)
-	}
-	return respBody, nil
-}
-
-// leaseDoWrite does not retry a request whose outcome may already have been
-// committed by the platform.
-func (c *Client) leaseDoWrite(ctx context.Context, method, path string, body map[string]any) ([]byte, error) {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	status, respBody, err := c.DoRequestNoRetry(ctx, method, path, nil, encoded, c.headers())
-	if err != nil {
-		return nil, err
-	}
-	if status >= 400 {
-		return nil, fmt.Errorf("youpin lease API returned HTTP %d", status)
-	}
-	if err := c.checkAPIError(path, respBody); err != nil {
+	if err := c.checkAPIError(op.Path, respBody); err != nil {
 		return nil, fmt.Errorf("%w: %v", errCredential, err)
 	}
 	return respBody, nil

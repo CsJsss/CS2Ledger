@@ -1,0 +1,4 @@
+[submodule "third_party/cs2-uuyp-sdk"]
+	path = third_party/cs2-uuyp-sdk
+	url = https://github.com/CsJsss/cs2-uuyp-sdk.git
+	branch = main

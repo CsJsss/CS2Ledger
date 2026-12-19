@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
+	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
 )
 
 func TestFetchBuyBatch_Real(t *testing.T) {
@@ -34,9 +35,9 @@ func TestFetchBuyBatch_Real(t *testing.T) {
 	body := map[string]any{
 		"orderNo":   orderNo,
 		"userId":    buyerUserID,
-		"Sessionid": c.deviceID,
+		"Sessionid": c.session.DeviceID(),
 	}
-	_, respBody, err := c.doRequest(context.Background(), "POST", "/api/youpin/bff/trade/v1/order/query/detail", nil, body)
+	_, respBody, err := c.doRequest(context.Background(), sdk.OpGetOrderDetail(), nil, body)
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}

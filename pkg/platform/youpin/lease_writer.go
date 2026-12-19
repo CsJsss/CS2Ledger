@@ -9,24 +9,22 @@ import (
 	"strings"
 
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
+	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
 )
 
 // ---------------------------------------------------------------------------
 // Reprice
 // ---------------------------------------------------------------------------
 
-const (
-	repriceInitPath = "/api/youpin/bff/new/commodity/commodity/change/price/v3/init/info"
-	youpinGameID    = "730"
-)
+const youpinGameID = "730"
 
 // repriceInitRaw fetches the raw reprice-init response for one commodity.
 func (c *Client) repriceInitRaw(ctx context.Context, commodityID string) ([]byte, error) {
-	return c.leaseDo(ctx, repriceInitPath, map[string]any{
+	return c.leaseDo(ctx, sdk.OpGetRepriceInfo(), map[string]any{
 		"changePriceChannel": 0,
 		"commodityIdList":    []string{commodityID},
 		"gameId":             youpinGameID,
-		"Sessionid":          c.deviceID,
+		"Sessionid":          c.session.DeviceID(),
 	})
 }
 
@@ -151,9 +149,9 @@ func (c *Client) ListingInitCandidateShapes(ctx context.Context, assetID string)
 		body := map[string]any{
 			"assetIdList": []string{assetID},
 			"gameId":      "730",
-			"Sessionid":   c.deviceID,
+			"Sessionid":   c.session.DeviceID(),
 		}
-		status, respBody, err := c.doRequest(ctx, "POST", path, nil, body)
+		status, respBody, err := c.doRequest(ctx, sdk.Operation{Method: "POST", Path: path}, nil, body)
 		if err != nil {
 			lines = append(lines, fmt.Sprintf("path=%s error=%v", path, err))
 			continue
@@ -469,7 +467,7 @@ func (c *Client) repriceCore(ctx context.Context, req platform.RepriceRequest) (
 	if channel != platform.LeaseChannelNormal && channel != platform.LeaseChannelZeroCD {
 		return rejectedReceipt(req.CommodityID, "未知挂单渠道"), nil
 	}
-	c.registerDevice()
+	c.registerDevice(ctx)
 	if req.DesiredShortFen <= 0 || (req.DesiredLongFen != nil && *req.DesiredLongFen <= 0) {
 		return rejectedReceipt(req.CommodityID, "目标租金必须大于零"), nil
 	}
@@ -524,14 +522,14 @@ func (c *Client) repriceCore(ctx context.Context, req platform.RepriceRequest) (
 
 	body := map[string]any{
 		"Commoditys": []any{item},
-		"Sessionid":  c.deviceID,
+		"Sessionid":  c.session.DeviceID(),
 	}
 	if req.BeforeSubmit != nil {
 		if err := req.BeforeSubmit(); err != nil {
 			return rejectedReceipt(req.CommodityID, err.Error()), nil
 		}
 	}
-	respBody, err := c.leaseDoWrite(ctx, "PUT", "/api/commodity/Commodity/PriceChangeWithLeaseV2", body)
+	respBody, err := c.leaseDo(ctx, sdk.OpChangeLeasePrice(), body)
 	if err != nil {
 		return platform.Receipt{}, err
 	}
@@ -576,7 +574,7 @@ func (c *Client) ListAsset(ctx context.Context, req platform.ListRequest) (platf
 // listAssetCore carries the normal listing contract plus the zero-CD
 // option fields. All config validation is local, before any request.
 func (c *Client) listAssetCore(ctx context.Context, req platform.ListRequest) (platform.Receipt, error) {
-	c.registerDevice()
+	c.registerDevice(ctx)
 	assetID, err := strconv.ParseInt(req.AssetID, 10, 64)
 	if err != nil || assetID <= 0 {
 		return rejectedReceipt(req.AssetID, "资产 ID 非法"), nil
@@ -606,14 +604,14 @@ func (c *Client) listAssetCore(ctx context.Context, req platform.ListRequest) (p
 	body := map[string]any{
 		"GameId":    730,
 		"ItemInfos": []any{item},
-		"Sessionid": c.deviceID,
+		"Sessionid": c.session.DeviceID(),
 	}
 	if req.BeforeSubmit != nil {
 		if err := req.BeforeSubmit(); err != nil {
 			return rejectedReceipt(req.AssetID, err.Error()), nil
 		}
 	}
-	respBody, err := c.leaseDoWrite(ctx, "POST", "/api/commodity/Inventory/SellInventoryWithLeaseV2", body)
+	respBody, err := c.leaseDo(ctx, sdk.OpPublishLease(), body)
 	if err != nil {
 		return platform.Receipt{}, err
 	}
@@ -647,7 +645,7 @@ func (c *Client) EnableSublet(ctx context.Context, req platform.SubletRequest) (
 	if err != nil || orderID <= 0 || req.PricingMinPercent < 1 || req.PricingMinPercent > 100 {
 		return rejectedReceipt(req.OrderID, "订单 ID 或自动定价最低比例无效"), nil
 	}
-	c.registerDevice()
+	c.registerDevice(ctx)
 	if req.BeforeSubmit != nil {
 		if err := req.BeforeSubmit(); err != nil {
 			return rejectedReceipt(req.OrderID, err.Error()), nil
@@ -657,7 +655,7 @@ func (c *Client) EnableSublet(ctx context.Context, req platform.SubletRequest) (
 		"orderIdList":  []int64{orderID},
 		"subletConfig": map[string]any{"subletSwitchFlag": 1, "subletPricingFlag": 1, "pricingMinPercent": strconv.FormatInt(req.PricingMinPercent, 10)},
 	}
-	respBody, err := c.leaseDoWrite(ctx, "POST", "/api/youpin/bff/order/sublet/open", body)
+	respBody, err := c.leaseDo(ctx, sdk.OpEnableSublet(), body)
 	if err != nil {
 		return platform.Receipt{}, err
 	}

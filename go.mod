@@ -3,6 +3,7 @@ module github.com/CsJsss/CS2Ledger
 go 1.25.9
 
 require (
+	github.com/CsJsss/cs2-uuyp-sdk v0.0.0
 	github.com/cenkalti/backoff/v4 v4.3.0
 	github.com/google/uuid v1.6.0
 	github.com/lmittmann/tint v1.1.3
@@ -302,3 +303,5 @@ tool (
 	github.com/vektra/mockery/v3
 	golang.org/x/tools/cmd/goimports
 )
+
+replace github.com/CsJsss/cs2-uuyp-sdk => ./third_party/cs2-uuyp-sdk
