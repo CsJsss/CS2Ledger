@@ -215,3 +215,24 @@ func TestClient_VerifyFail(t *testing.T) {
 		t.Fatal("expected error for invalid token")
 	}
 }
+
+func TestSDKBillPage(t *testing.T) {
+	f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/youpin/bff/payment/v1/user/userAssets/query/page/v2" {
+			t.Errorf("unexpected bill request %s %s", r.Method, r.URL.Path)
+		}
+		body := readBody(r)
+		if body["pageIndex"] != float64(2) || body["pageSize"] != float64(20) || body["Sessionid"] != r.Header.Get("DeviceId") || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("bill query or session headers do not match")
+		}
+		writeJSON(w, map[string]any{"code": 0, "data": map[string]any{
+			"total": nil, "dataList": []any{map[string]any{
+				"typeId": 187, "thisMoney": "-12.34", "orderNo": "demo", "addTime": "2026-01-02 15:04:05",
+			}},
+		}})
+	})
+	records, more, err := f.client().fetchBillPage(t.Context(), 2, 0, 20)
+	if err != nil || more || len(records) != 1 || records[0].ThisMoney != -1234 || records[0].OrderNo != "demo" {
+		t.Fatalf("records %v, more %v, err %v", records, more, err)
+	}
+}

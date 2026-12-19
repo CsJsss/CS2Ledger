@@ -8,6 +8,7 @@ import (
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
+	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
 )
 
 // parseYoupinPrice converts a youpin price value to 分 (cents).
@@ -127,25 +128,25 @@ func youpinTypeToInternal(typeID int) int {
 	}
 }
 
-func toBillRecord(item youpinBillItem) (platform.BillRecord, error) {
-	money := parseYoupinPrice(json.Number(item.ThisMoney))
-	t, err := time.ParseInLocation("2006-01-02 15:04:05", item.AddTime, time.Local)
+func toBillRecord(item sdk.Bill) (platform.BillRecord, error) {
+	money := parseYoupinPrice(json.Number(item.GetThisMoney()))
+	t, err := time.ParseInLocation("2006-01-02 15:04:05", item.GetAddTime(), time.Local)
 	if err != nil {
-		return platform.BillRecord{}, fmt.Errorf("parse addTime %q: %w", item.AddTime, err)
+		return platform.BillRecord{}, fmt.Errorf("parse addTime %q: %w", item.GetAddTime(), err)
 	}
 	addTimeMs := t.UnixMilli()
 
-	typeID := youpinTypeToInternal(item.TypeID)
+	typeID := youpinTypeToInternal(int(item.GetTypeId()))
 	typeName := model.BillTypeName(typeID)
 	if typeName == "" {
-		typeName = item.TypeName
+		typeName = item.GetTypeName()
 	}
 
 	return platform.BillRecord{
 		TypeName:  typeName,
 		TypeID:    typeID,
 		ThisMoney: money,
-		OrderNo:   item.OrderNo,
+		OrderNo:   item.GetOrderNo(),
 		AddTime:   addTimeMs,
 	}, nil
 }

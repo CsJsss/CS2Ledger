@@ -116,6 +116,8 @@ ECO 使用开放平台 API，凭据格式为 `PartnerId:私钥PEM`。
 
 ### 开发
 
+悠悠有品 Go SDK 由 Git 子模块 `third_party/cs2-uuyp-sdk` 提供。首次克隆可用 `git clone --recurse-submodules`。已有工作区运行 `git submodule update --init`，或使用下面的 `make setup`。切换 SDK 提交后，如本地已有 vendor 目录，运行 `go mod vendor` 刷新依赖。
+
 ```bash
 make setup        # 安装依赖 + git hooks
 make dev          # 启动 Wails 开发服务器（热重载）

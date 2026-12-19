@@ -81,26 +81,3 @@ type youpinBalanceResponse struct {
 	Timestamp int64           `json:"timestamp"`
 	Data      json.RawMessage `json:"data"`
 }
-
-// Only decode the totals we use. Display and withdrawal flags vary by account.
-type youpinBalanceData struct {
-	PurchaseBalance      string `json:"purchaseBalance"`
-	AvailableTotalAmount string `json:"availableTotalAmount"`
-	TradeOnlyTotalAmount string `json:"tradeOnlyTotalAmount"`
-	FrozeTotalAmount     string `json:"frozeTotalAmount"`
-}
-
-// --- Bill / Fund Flow ---
-
-type youpinBillItem struct {
-	TypeID    int    `json:"typeId"`
-	TypeName  string `json:"typeName"`
-	ThisMoney string `json:"thisMoney"` // 元, e.g. "-426.00"
-	OrderNo   string `json:"orderNo"`
-	AddTime   string `json:"addTime"` // "2026-05-17 11:49:30"
-}
-
-type youpinBillPageData struct {
-	Total    int              `json:"total"`
-	DataList []youpinBillItem `json:"dataList"`
-}

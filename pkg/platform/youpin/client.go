@@ -3,18 +3,17 @@ package youpin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"math/rand"
-	"net/http"
 	"strconv"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
 	"github.com/CsJsss/CS2Ledger/pkg/platform/httpclient"
 	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
+	uuyp "github.com/CsJsss/cs2-uuyp-sdk"
+	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
 )
 
 const (
@@ -23,129 +22,38 @@ const (
 
 type Client struct {
 	platform.BaseClient
-	token       string
-	deviceToken string
-	deviceID    string
-	userID      int64
-	initOnce    sync.Once
-	uk          string
-	ukTime      time.Time
-	ukMu        sync.Mutex
+	session *uuyp.Session
+	userID  int64
 }
 
 func New(token string, logger *logfx.Logger) *Client {
-	dev := randomString(24)
-	return &Client{
+	c := &Client{
 		BaseClient: platform.NewBaseClient(
-			platform.PlatformYoupin, "https://api.youpin898.com", logger,
+			platform.PlatformYoupin, sdk.NewConfiguration().Servers[0].URL, logger,
 			httpclient.WithRateLimit(3, 2),
 			httpclient.With429Cooldown(token),
 		),
-		token:       token,
-		deviceToken: dev,
-		deviceID:    dev,
 	}
+	c.session = uuyp.NewSession(token, "", c.DoRequest)
+	return c
 }
 
-func (c *Client) ensureUK(ctx context.Context) {
-	c.ukMu.Lock()
-	uk := c.uk
-	ukTime := c.ukTime
-	c.ukMu.Unlock()
-
-	if uk != "" && time.Since(ukTime) < 30*time.Second {
-		return
+// Ledger historically treats device registration as best effort.
+func (c *Client) registerDevice(ctx context.Context) {
+	if err := c.session.Register(ctx); err != nil {
+		c.Log.Warn("youpin: init device info failed", "err", err)
 	}
-
-	fetched, err := c.fetchUK(ctx)
-	if err != nil {
-		c.Log.Warn("youpin: fetch UK failed, using random fallback", "err", err)
-		fetched = randomString(65)
-	}
-
-	c.ukMu.Lock()
-	c.uk = fetched
-	c.ukTime = time.Now()
-	c.ukMu.Unlock()
-	c.Log.Debug("youpin: UK refreshed")
-}
-
-func (c *Client) fetchUK(ctx context.Context) (string, error) {
-	crypt, err := newUUApiCrypt(randomString(16))
-	if err != nil {
-		return "", fmt.Errorf("fetch UK: %w", err)
-	}
-
-	data := `{"iud":"` + randomUUID() + `"}`
-	encryptedData, err := crypt.uuEncrypt(data)
-	if err != nil {
-		return "", fmt.Errorf("fetch UK: encrypt: %w", err)
-	}
-	encryptedAesKey, err := crypt.getEncryptedAesKey()
-	if err != nil {
-		return "", fmt.Errorf("fetch UK: encrypted aes key: %w", err)
-	}
-
-	payload := map[string]string{
-		"encryptedData":   encryptedData,
-		"encryptedAesKey": encryptedAesKey,
-	}
-	body, _ := json.Marshal(payload)
-
-	status, respBody, err := c.DoRequest(ctx, "POST", "/api/deviceW2", nil, body, c.headers())
-	if err != nil {
-		return "", fmt.Errorf("fetch UK: %w", err)
-	}
-	if status != 200 {
-		return "", fmt.Errorf("fetch UK: HTTP %d", status)
-	}
-
-	plain, err := crypt.uuDecrypt(string(respBody))
-	if err != nil {
-		return "", fmt.Errorf("fetch UK: decrypt response: %w", err)
-	}
-
-	var result struct {
-		U string `json:"u"`
-	}
-	if err := json.Unmarshal([]byte(plain), &result); err != nil {
-		return "", fmt.Errorf("fetch UK: parse response: %w", err)
-	}
-	if result.U == "" {
-		return "", fmt.Errorf("fetch UK: empty uk in response")
-	}
-	return result.U, nil
-}
-
-// registerDevice registers the device token with YouPin.
-func (c *Client) registerDevice() {
-	c.initOnce.Do(func() {
-		var result struct {
-			Code int `json:"Code"`
-		}
-		if err := c.call(context.Background(), "GET", "/api/common/ClientInfo/AndroidInfo", map[string]string{
-			"DeviceToken": c.deviceToken,
-			"Sessionid":   c.deviceToken,
-		}, nil, &result); err != nil {
-			c.Log.Warn("youpin: init device info failed", "err", err)
-		}
-	})
 }
 
 func (c *Client) Verify(ctx context.Context) error {
-	c.registerDevice()
-	_, body, err := c.doRequest(ctx, "GET", "/api/user/Account/getUserInfo", nil, nil)
+	c.registerDevice(ctx)
+	_, body, err := c.doRequest(ctx, sdk.OpGetUserInfo(), nil, nil)
 	if err != nil {
 		c.Log.Warn("youpin verify failed", "err", err)
 		return fmt.Errorf("youpin verify: %w", err)
 	}
 
-	var result struct {
-		Code int `json:"Code"`
-		Data struct {
-			UserID int64 `json:"UserId"`
-		} `json:"Data"`
-	}
+	var result sdk.GetUserInfoResponse
 	if err := json.Unmarshal(body, &result); err != nil {
 		return fmt.Errorf("youpin verify: %w", err)
 	}
@@ -153,13 +61,16 @@ func (c *Client) Verify(ctx context.Context) error {
 		c.Log.Warn("youpin verify: invalid token", "code", result.Code)
 		return fmt.Errorf("youpin verify: token invalid (code=%d)", result.Code)
 	}
-	c.userID = result.Data.UserID
+	if result.Data == nil || result.Data.GetUserId() <= 0 {
+		return fmt.Errorf("youpin verify: missing user ID")
+	}
+	c.userID = result.Data.GetUserId()
 	c.Log.Debug("youpin verify ok")
 	return nil
 }
 
 func (c *Client) GetBuyHistory(ctx context.Context, opts ...platform.QueryOption) ([]platform.TradeRecord, error) {
-	c.registerDevice()
+	c.registerDevice(ctx)
 	cfg := platform.ApplyQueryOpts(opts)
 	c.Log.Debug("youpin: fetching buy history", "since", cfg.Since)
 	trades, err := platform.FetchAllPages(ctx, c.Log, c.Name, model.DirectionBuy, 1*time.Second, cfg.Limit,
@@ -182,12 +93,12 @@ func (c *Client) fetchBuyPage(ctx context.Context, page int, since int64, tradeS
 		"pageSize":    DefaultPageSize,
 		"presenterId": 0,
 		"sceneType":   0,
-		"Sessionid":   c.deviceID,
+		"Sessionid":   c.session.DeviceID(),
 	}
 	for k, v := range extra {
 		body[k] = v
 	}
-	_, respBody, err := c.doRequest(ctx, "POST", "/api/youpin/bff/trade/sale/v1/buy/list", nil, body)
+	_, respBody, err := c.doRequest(ctx, sdk.OpListBuyOrders(), nil, body)
 	if err != nil {
 		return nil, false, err
 	}
@@ -235,7 +146,7 @@ func (c *Client) fetchBuyBatch(ctx context.Context, orderNo string, buyerUserID 
 	body := map[string]any{
 		"orderNo":   orderNo,
 		"userId":    buyerUserID,
-		"Sessionid": c.deviceID,
+		"Sessionid": c.session.DeviceID(),
 	}
 
 	type commodityVO struct {
@@ -263,7 +174,7 @@ func (c *Client) fetchBuyBatch(ctx context.Context, orderNo string, buyerUserID 
 		} `json:"data"`
 	}
 
-	if err := c.call(ctx, "POST", "/api/youpin/bff/trade/v1/order/query/detail", nil, body, &result); err != nil {
+	if err := c.call(ctx, sdk.OpGetOrderDetail(), nil, body, &result); err != nil {
 		return nil, err
 	}
 	if result.Code != 0 {
@@ -309,7 +220,7 @@ func (c *Client) fetchBuyBatch(ctx context.Context, orderNo string, buyerUserID 
 }
 
 func (c *Client) GetSellHistory(ctx context.Context, opts ...platform.QueryOption) ([]platform.TradeRecord, error) {
-	c.registerDevice()
+	c.registerDevice(ctx)
 	cfg := platform.ApplyQueryOpts(opts)
 	c.Log.Debug("youpin: fetching sell history", "since", cfg.Since)
 	trades, err := platform.FetchAllPages(ctx, c.Log, c.Name, model.DirectionSell, 1*time.Second, cfg.Limit,
@@ -330,12 +241,12 @@ func (c *Client) fetchSellPage(ctx context.Context, page int, since int64, trade
 		"orderStatus": 340,
 		"pageIndex":   page,
 		"pageSize":    DefaultPageSize,
-		"Sessionid":   c.deviceID,
+		"Sessionid":   c.session.DeviceID(),
 	}
 	for k, v := range extra {
 		body[k] = v
 	}
-	_, respBody, err := c.doRequest(ctx, "POST", "/api/youpin/bff/trade/sale/v1/sell/list", nil, body)
+	_, respBody, err := c.doRequest(ctx, sdk.OpListSellOrders(), nil, body)
 	if err != nil {
 		return nil, false, err
 	}
@@ -369,10 +280,12 @@ func (c *Client) fetchSellPage(ctx context.Context, page int, since int64, trade
 }
 
 func (c *Client) GetBalance(ctx context.Context) (*platform.Balance, error) {
-	c.registerDevice()
-	c.ensureUK(ctx)
+	c.registerDevice(ctx)
+	if err := c.session.EnsureUK(ctx); err != nil {
+		c.Log.Warn("youpin: device credential unavailable, querying without UK", "err", err)
+	}
 	c.Log.Info("youpin: fetching balance")
-	_, body, err := c.doRequest(ctx, "POST", "/api/youpin/bff/payment/v1/user/account/info", nil, nil)
+	_, body, err := c.doRequest(ctx, sdk.OpGetBalance(), nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("youpin balance: %w", err)
 	}
@@ -385,7 +298,7 @@ func (c *Client) GetBalance(ctx context.Context) (*platform.Balance, error) {
 		return nil, fmt.Errorf("youpin balance: API error code=%d", result.Code)
 	}
 
-	var data youpinBalanceData
+	var data sdk.Balance
 	// The API returns data as a JSON-stringified object
 	if err := json.Unmarshal(result.Data, &data); err != nil {
 		var s string
@@ -397,10 +310,10 @@ func (c *Client) GetBalance(ctx context.Context) (*platform.Balance, error) {
 		}
 	}
 
-	available, _ := strconv.ParseFloat(data.AvailableTotalAmount, 64)
-	frozen, _ := strconv.ParseFloat(data.FrozeTotalAmount, 64)
-	instant, _ := strconv.ParseFloat(data.TradeOnlyTotalAmount, 64)
-	purchase, _ := strconv.ParseFloat(data.PurchaseBalance, 64)
+	available, _ := strconv.ParseFloat(data.GetAvailableTotalAmount(), 64)
+	frozen, _ := strconv.ParseFloat(data.GetFrozeTotalAmount(), 64)
+	instant, _ := strconv.ParseFloat(data.GetTradeOnlyTotalAmount(), 64)
+	purchase, _ := strconv.ParseFloat(data.GetPurchaseBalance(), 64)
 
 	return &platform.Balance{
 		Available: available,
@@ -411,7 +324,7 @@ func (c *Client) GetBalance(ctx context.Context) (*platform.Balance, error) {
 }
 
 func (c *Client) GetBillHistory(ctx context.Context, opts ...platform.QueryOption) ([]platform.BillRecord, error) {
-	c.registerDevice()
+	c.registerDevice(ctx)
 	cfg := platform.ApplyQueryOpts(opts)
 	c.Log.Debug("youpin: fetching bill history", "since", cfg.Since, "page", cfg.Page, "pageSize", cfg.PageSize)
 
@@ -437,23 +350,20 @@ func (c *Client) fetchBillPage(ctx context.Context, page int, since int64, pageS
 	if pageSize <= 0 {
 		pageSize = DefaultPageSize
 	}
-	body := map[string]any{
-		"pageIndex": page,
-		"pageSize":  pageSize,
-		"Sessionid": c.deviceID,
-	}
-	_, respBody, err := c.doRequest(ctx, "POST", "/api/youpin/bff/payment/v1/user/userAssets/query/page/v2", nil, body)
+	body := sdk.NewBillQuery(int32(page), int32(pageSize))
+	body.SetSessionid(c.session.DeviceID())
+	_, respBody, err := c.doRequest(ctx, sdk.OpListBills(), nil, body)
 	if err != nil {
 		return nil, false, err
 	}
 
-	data, err := parseYoupin[youpinBillPageData](respBody)
+	data, err := parseYoupin[sdk.BillPage](respBody)
 	if err != nil {
 		c.Log.Warn("youpin bill page failed", "page", page, "err", err)
 		return nil, false, err
 	}
 
-	c.Log.Debug("youpin bill page", "page", page, "items", len(data.DataList), "total", data.Total)
+	c.Log.Debug("youpin bill page", "page", page, "items", len(data.DataList), "total", data.GetTotal())
 
 	records := make([]platform.BillRecord, 0, len(data.DataList))
 	finished := false
@@ -481,56 +391,36 @@ func (c *Client) fetchBillPage(ctx context.Context, page int, since int64, pageS
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-// doRequest serializes the body and delegates to BaseClient (rate limiting is handled by httpclient).
-func (c *Client) doRequest(ctx context.Context, method, path string, query map[string]string, reqBody map[string]any) (int, []byte, error) {
-	var bodyBytes []byte
+// Use the SDK's operation metadata with Ledger's session, limiter and cooldown.
+// A write may have been committed even when no response was received.
+func (c *Client) doRequest(ctx context.Context, op sdk.Operation, query map[string]string, reqBody any) (int, []byte, error) {
+	var body []byte
 	if reqBody != nil {
-		bodyBytes, _ = json.Marshal(reqBody)
+		var err error
+		body, err = json.Marshal(reqBody)
+		if err != nil {
+			return 0, nil, err
+		}
 	}
-	return c.DoRequest(ctx, method, path, query, bodyBytes, c.headers())
+	if op.Write {
+		c.SetBaseURL(c.BaseURL)
+		return c.DoRequestNoRetry(ctx, op.Method, op.Path, query, body, c.session.Headers())
+	}
+	return c.DoRequest(ctx, op.Method, op.Path, query, body, c.session.Headers())
 }
 
-// call makes an HTTP request, checks for errors, and unmarshals the response.
-func (c *Client) call(ctx context.Context, method, path string, query map[string]string, reqBody map[string]any, result any) error {
-	statusCode, body, err := c.doRequest(ctx, method, path, query, reqBody)
+func (c *Client) call(ctx context.Context, op sdk.Operation, query map[string]string, reqBody any, result any) error {
+	statusCode, body, err := c.doRequest(ctx, op, query, reqBody)
 	if err != nil {
 		return err
 	}
 	if statusCode >= 400 {
 		return fmt.Errorf("youpin API returned HTTP %d", statusCode)
 	}
-	if err := c.checkAPIError(path, body); err != nil {
+	if err := c.checkAPIError(op.Path, body); err != nil {
 		return err
 	}
 	return json.Unmarshal(body, result)
-}
-
-func (c *Client) headers() http.Header {
-	h := http.Header{}
-	h.Set("Authorization", "Bearer "+strings.TrimSpace(c.token))
-	h.Set("Content-Type", "application/json; charset=utf-8")
-	h.Set("User-Agent", "okhttp/3.14.9")
-	h.Set("App-Version", "5.28.3")
-	h.Set("AppType", "4")
-	h.Set("deviceType", "1")
-	h.Set("package-type", "uuyp")
-	h.Set("DeviceToken", c.deviceToken)
-	h.Set("DeviceId", c.deviceID)
-	h.Set("Gameid", "730")
-	h.Set("platform", "android")
-
-	c.ukMu.Lock()
-	if c.uk != "" {
-		h.Set("uk", c.uk)
-	}
-	c.ukMu.Unlock()
-
-	deviceInfo := fmt.Sprintf(
-		`{"deviceId":"%s","deviceType":"%s","hasSteamApp":1,"requestTag":"%s","systemName":"Android","systemVersion":"15"}`,
-		c.deviceID, c.deviceID, strings.ToUpper(randomString(32)),
-	)
-	h.Set("Device-Info", deviceInfo)
-	return h
 }
 
 // parseYoupin unmarshals a youpinResponse envelope and checks Code.
@@ -549,30 +439,15 @@ func parseYoupin[T any](body []byte) (T, error) {
 
 // checkAPIError checks for known YouPin error codes in the response.
 func (c *Client) checkAPIError(path string, body []byte) error {
-	var resp struct {
-		Code  int `json:"Code"`
-		CodeL int `json:"code"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
+	code, ok := uuyp.ResponseCode(body)
+	if !ok || code == 0 || code == 9004001 {
 		return nil
 	}
-
-	code := resp.Code
-	if code == 0 {
-		code = resp.CodeL
+	err := uuyp.CheckCode(code)
+	if errors.Is(err, uuyp.ErrSessionExpired) || errors.Is(err, uuyp.ErrRateLimited) {
+		return err
 	}
-
-	switch code {
-	case 84101:
-		return fmt.Errorf("youpin: 登录状态失效，请重新登录 (session expired)")
-	case 84104:
-		return fmt.Errorf("youpin: 风控限制，暂时无法访问 (rate limited)")
-	case 9004001:
-		return nil
-	}
-	if code != 0 {
-		c.Log.Warn("youpin: API returned non-zero code", "path", path, "code", code)
-	}
+	c.Log.Warn("youpin: API returned non-zero code", "path", path, "code", code)
 	return nil
 }
 
@@ -585,13 +460,4 @@ func parseWear(s string) float64 {
 		return v
 	}
 	return 0
-}
-
-func randomString(n int) string {
-	const letters = "abcdefghijklmnopqrstuvwxyz0123456789"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = letters[rand.Intn(len(letters))]
-	}
-	return string(b)
 }
