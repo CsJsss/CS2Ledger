@@ -53,7 +53,7 @@ type repriceSubmitData struct {
 }
 
 type repriceItemResult struct {
-	CommodityID int64  `json:"CommodityId"`
+	CommodityID flexID `json:"CommodityId"`
 	IsSuccess   int    `json:"IsSuccess"`
 	Message     string `json:"Message"`
 }
@@ -541,7 +541,7 @@ func (c *Client) repriceCore(ctx context.Context, req platform.RepriceRequest) (
 	}
 
 	for _, r := range data.Commoditys {
-		if strconv.FormatInt(r.CommodityID, 10) != req.CommodityID {
+		if r.CommodityID.String() != req.CommodityID {
 			continue
 		}
 		if r.IsSuccess == 1 {
