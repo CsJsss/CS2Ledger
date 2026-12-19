@@ -477,7 +477,7 @@ export default function LeasePolicyDialog({
           label="运行模式"
           value={mode}
           onChange={(e) => {
-            if (e.target.value === 'managed' && mode !== 'managed') setRoundCap('1');
+            if (e.target.value === 'managed' && mode !== 'managed') setRoundCap('50');
             setMode(e.target.value);
             setConfirmManaged(false);
             if (e.target.value !== 'preview') setEnabled(true);
