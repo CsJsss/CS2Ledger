@@ -5,6 +5,8 @@ import (
 	"errors"
 	stdsync "sync"
 
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
 	"github.com/CsJsss/CS2Ledger/pkg/model"
 	"github.com/CsJsss/CS2Ledger/pkg/orm"
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
@@ -35,15 +37,14 @@ type DashboardSummary struct {
 }
 
 type App struct {
-	ctx             context.Context
-	settingsMu      stdsync.Mutex
-	intervalChanged chan struct{}
-	stopAutoSync    context.CancelFunc
-	log             *logfx.Logger
-	svc             *service.Service
-	syncEngine      *sync.Engine
-	lease           leaseauto.LeaseInterface
-	leaseSched      *leaseauto.Scheduler
+	ctx        context.Context
+	settingsMu stdsync.Mutex
+	syncSched  *sync.Scheduler
+	log        *logfx.Logger
+	svc        *service.Service
+	syncEngine *sync.Engine
+	lease      leaseauto.LeaseInterface
+	leaseSched *leaseauto.Scheduler
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -51,14 +52,14 @@ func (a *App) startup(ctx context.Context) {
 	a.log.Info("Wails started")
 	a.svc.Market().StartAutoRefresh(ctx)
 	a.leaseSched.Start(ctx)
-	autoCtx, cancel := context.WithCancel(ctx)
-	a.stopAutoSync = cancel
-	go runAutoSync(autoCtx, a.GetSettings, a.intervalChanged, a.syncEnabledAccounts)
+	a.syncSched.Start(ctx, func(id uint) {
+		runtime.EventsEmit(ctx, "account-auto-sync", id)
+	})
 }
 
 func (a *App) shutdown(ctx context.Context) {
 	a.log.Info("Wails shutting down")
-	a.stopAutoSync()
+	a.syncSched.Stop()
 	a.leaseSched.Stop()
 }
 
@@ -66,16 +67,17 @@ func NewApp(
 	log *logfx.Logger,
 	svc *service.Service,
 	syncEngine *sync.Engine,
+	syncSched *sync.Scheduler,
 	lease leaseauto.LeaseInterface,
 	leaseSched *leaseauto.Scheduler,
 ) *App {
 	return &App{
-		intervalChanged: make(chan struct{}, 1),
-		log:             log,
-		svc:             svc,
-		syncEngine:      syncEngine,
-		lease:           lease,
-		leaseSched:      leaseSched,
+		syncSched:  syncSched,
+		log:        log,
+		svc:        svc,
+		syncEngine: syncEngine,
+		lease:      lease,
+		leaseSched: leaseSched,
 	}
 }
 
@@ -304,16 +306,10 @@ func (a *App) UpdateSettings(s *UserSettings) error {
 	}
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
-	changed := cfg.AutoSyncIntervalMin != s.AutoSyncIntervalMin
 	if err := cfg.UpdateSettings(s.PriceSource, s.PriceCacheTTL, s.AutoSyncIntervalMin); err != nil {
 		return err
 	}
-	if changed {
-		select {
-		case a.intervalChanged <- struct{}{}:
-		default:
-		}
-	}
+	a.syncSched.SetInterval(s.AutoSyncIntervalMin)
 	a.svc.Market().SetConfig(market.PriceConfig{
 		PriceSource: s.PriceSource,
 		CacheTTLMin: s.PriceCacheTTL,

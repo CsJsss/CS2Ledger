@@ -1,50 +1,13 @@
 package main
 
 import (
-	"context"
 	"database/sql"
 	"testing"
 	"testing/fstest"
-	"testing/synctest"
-	"time"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
 	"github.com/CsJsss/CS2Ledger/pkg/orm"
 )
-
-func TestAutoSyncIntervalChangeAndStop(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		changed := make(chan struct{})
-		interval := 30
-		calls := 0
-		go runAutoSync(ctx, func() *UserSettings { return &UserSettings{AutoSyncIntervalMin: interval} }, changed, func(context.Context) { calls++ })
-		time.Sleep(29 * time.Minute)
-		synctest.Wait()
-		if calls != 0 {
-			t.Fatal("synced early")
-		}
-		interval = 5
-		changed <- struct{}{}
-		time.Sleep(4 * time.Minute)
-		synctest.Wait()
-		if calls != 0 {
-			t.Fatal("old timer fired")
-		}
-		time.Sleep(6 * time.Minute)
-		synctest.Wait()
-		if calls != 2 {
-			t.Fatalf("expected two syncs, got %d", calls)
-		}
-		cancel()
-		time.Sleep(6 * time.Minute)
-		synctest.Wait()
-		if calls != 2 {
-			t.Fatal("synced after shutdown")
-		}
-	})
-}
 
 func TestAutoSyncMigrationAndToggle(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")

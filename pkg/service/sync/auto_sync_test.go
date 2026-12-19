@@ -22,7 +22,7 @@ func TestAutoSyncSkipsIneligibleAccounts(t *testing.T) {
 		if err := db.CreateAccount(&acc); err != nil {
 			t.Fatal(err)
 		}
-		if result, err := engine.AutoSyncAccount(acc.ID); err != nil || result != nil {
+		if result, err := engine.autoSyncAccount(t.Context(), acc.ID); err != nil || result != nil {
 			t.Fatalf("%s should be skipped: %v", acc.Name, err)
 		}
 	}
@@ -31,7 +31,7 @@ func TestAutoSyncSkipsIneligibleAccounts(t *testing.T) {
 func TestSyncSkipsBusyAccount(t *testing.T) {
 	engine := &Engine{}
 	engine.syncing.Store(uint(1), struct{}{})
-	if _, err := engine.AutoSyncAccount(1); err == nil {
+	if _, err := engine.autoSyncAccount(t.Context(), 1); err == nil {
 		t.Fatal("auto sync should reject concurrent run")
 	}
 	if _, err := engine.SyncAccount(1); err == nil {

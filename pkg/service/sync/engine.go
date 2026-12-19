@@ -54,15 +54,15 @@ type SyncResult struct {
 }
 
 func (e *Engine) SyncAccount(accountID uint) (*SyncResult, error) {
-	return e.syncAccount(accountID, false)
+	return e.syncAccount(context.Background(), accountID, false)
 }
 
-// AutoSyncAccount rechecks eligibility because earlier accounts may take a while.
-func (e *Engine) AutoSyncAccount(accountID uint) (*SyncResult, error) {
-	return e.syncAccount(accountID, true)
+// autoSyncAccount rechecks eligibility because earlier accounts may take a while.
+func (e *Engine) autoSyncAccount(ctx context.Context, accountID uint) (*SyncResult, error) {
+	return e.syncAccount(ctx, accountID, true)
 }
 
-func (e *Engine) syncAccount(accountID uint, automatic bool) (*SyncResult, error) {
+func (e *Engine) syncAccount(ctx context.Context, accountID uint, automatic bool) (*SyncResult, error) {
 	if _, busy := e.syncing.LoadOrStore(accountID, struct{}{}); busy {
 		return nil, fmt.Errorf("账户正在同步中")
 	}
@@ -72,18 +72,21 @@ func (e *Engine) syncAccount(accountID uint, automatic bool) (*SyncResult, error
 		return nil, err
 	}
 
-	if automatic && (!acc.AutoSync || acc.Platform == platform.PlatformCsqaq || acc.Status != orm.AccountStatusActive) {
+	if automatic && !eligibleForAutoSync(acc) {
 		return nil, nil
 	}
 
 	e.log.Info("sync started", "account_id", accountID, "platform", acc.Platform, "name", acc.Name)
 
-	client, err := e.createAndVerify(acc)
+	client, err := e.createAndVerify(ctx, acc)
 	if err != nil {
 		return nil, err
 	}
 
-	buys, sells, balance, billHistory, warnings := e.fetchData(client, acc.LastSyncAt, acc.BillLastSyncAt)
+	buys, sells, balance, billHistory, warnings := e.fetchData(ctx, client, acc.LastSyncAt, acc.BillLastSyncAt)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	result := &SyncResult{Warnings: warnings}
 
 	maxTradeMs := maxTradeAt(buys, sells)
@@ -143,15 +146,17 @@ func (e *Engine) loadAccount(accountID uint) (*model.Account, error) {
 
 // createAndVerify builds the platform client, verifies credentials, and
 // updates the account status accordingly.
-func (e *Engine) createAndVerify(acc *model.Account) (platform.Client, error) {
+func (e *Engine) createAndVerify(ctx context.Context, acc *model.Account) (platform.Client, error) {
 	client, err := e.factory.New(acc.Platform, acc.Cookie, e.log)
 	if err != nil {
 		e.log.Error("create client failed", "err", err)
 		return nil, fmt.Errorf("create client: %w", err)
 	}
 
-	ctx := context.Background()
 	if err := client.Verify(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		e.log.Warn("credential verify failed, marking expired", "err", err)
 		_ = e.orm.UpdateAccountStatus(acc.ID, orm.AccountStatusExpired)
 		return nil, fmt.Errorf("credential verification failed: %w", err)
@@ -162,7 +167,7 @@ func (e *Engine) createAndVerify(acc *model.Account) (platform.Client, error) {
 }
 
 // fetchData concurrently pulls buy history, sell history, balance, and bill history.
-func (e *Engine) fetchData(client platform.Client, lastSyncAt, billLastSyncAt *int64) (
+func (e *Engine) fetchData(ctx context.Context, client platform.Client, lastSyncAt, billLastSyncAt *int64) (
 	[]platform.TradeRecord, []platform.TradeRecord, *platform.Balance, []platform.BillRecord, []string,
 ) {
 	tradeSince := int64(0)
@@ -192,7 +197,6 @@ func (e *Engine) fetchData(client platform.Client, lastSyncAt, billLastSyncAt *i
 		warnings    []string
 		wg          sync.WaitGroup
 	)
-	ctx := context.Background()
 
 	wg.Add(4)
 
@@ -403,5 +407,5 @@ func maxBillAt(bills []platform.BillRecord) int64 {
 
 var Module = fx.Module("sync",
 	logfx.WithComponent("sync"),
-	fx.Provide(NewEngine),
+	fx.Provide(NewEngine, NewScheduler),
 )
