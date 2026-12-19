@@ -13,7 +13,11 @@ it('derives the current effective multiple from legacy bp fields', () => {
 });
 
 it('enforces a minimum of 1.2 times the reference', () => {
-  expect(parseDeposit({ multiple: '1.2' })).toEqual({ minBp: 12000, maxBp: 12000, positionBp: 5000 });
+  expect(parseDeposit({ multiple: '1.2' })).toEqual({
+    minBp: 12000,
+    maxBp: 12000,
+    positionBp: 5000,
+  });
   expect(parseDeposit({ multiple: '1.19' })).toBeNull();
   expect(parseDeposit({ multiple: '0' })).toBeNull();
   expect(parseDeposit({ multiple: '' })).toBeNull();

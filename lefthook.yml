@@ -16,6 +16,18 @@ pre-commit:
       run: go tool golangci-lint run --new-from-rev=HEAD~1 --timeout=2m
       fail_text: "golangci-lint found issues"
 
+    frontend-prettier:
+      glob: "frontend/src/**/*.{ts,tsx,js,jsx,json,css,md}"
+      root: "frontend/"
+      run: npx prettier --write {staged_files}
+      stage_fixed: true
+
+    frontend-eslint:
+      glob: "frontend/src/**/*.{ts,tsx}"
+      root: "frontend/"
+      run: npm run lint
+      fail_text: "ESLint found issues"
+
 commit-msg:
   commands:
     conventional:
@@ -29,9 +41,9 @@ commit-msg:
 pre-push:
   parallel: true
   commands:
-    vet:
-      run: go vet ./...
-      fail_text: "go vet found issues"
+    check:
+      run: make check
+      fail_text: "Formatting or lint checks failed"
 
     test:
       run: go test ./... -count=1

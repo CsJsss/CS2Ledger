@@ -1,6 +1,16 @@
 import {
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TablePagination, Avatar, IconButton, Typography, Box, Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TablePagination,
+  Avatar,
+  IconButton,
+  Typography,
+  Box,
+  Skeleton,
 } from '@mui/material';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
@@ -44,8 +54,15 @@ interface Props {
 }
 
 export default function RankingTable({
-  items, total, page, pageSize, onPageChange, onPageSizeChange,
-  onToggleStar, onShowHistory, isLoading,
+  items,
+  total,
+  page,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+  onToggleStar,
+  onShowHistory,
+  isLoading,
 }: Props) {
   if (isLoading) {
     return (
@@ -88,15 +105,23 @@ export default function RankingTable({
             {items.map((item) => (
               <TableRow key={`${item.goodId}-${item.variantKey}`} hover>
                 <TableCell>
-                  <IconButton size="small"
-                    onClick={() => onToggleStar(item.goodId, item.variantKey)}>
-                    {item.isStarred ? <StarIcon color="warning" fontSize="small" /> : <StarBorderIcon fontSize="small" />}
+                  <IconButton
+                    size="small"
+                    onClick={() => onToggleStar(item.goodId, item.variantKey)}
+                  >
+                    {item.isStarred ? (
+                      <StarIcon color="warning" fontSize="small" />
+                    ) : (
+                      <StarBorderIcon fontSize="small" />
+                    )}
                   </IconButton>
                 </TableCell>
                 <TableCell>
                   {item.isStarred && (
-                    <IconButton size="small"
-                      onClick={() => onShowHistory(item.goodId, item.variantKey, item.name)}>
+                    <IconButton
+                      size="small"
+                      onClick={() => onShowHistory(item.goodId, item.variantKey, item.name)}
+                    >
                       <TimelineIcon fontSize="small" />
                     </IconButton>
                   )}
@@ -117,13 +142,19 @@ export default function RankingTable({
                 <TableCell>{item.typeLocalizedName || '-'}</TableCell>
                 <TableCell>{item.exteriorLocalizedName || '-'}</TableCell>
                 <TableCell>
-                  <Typography variant="body2" color={PLATFORM_COLORS[item.bestBuyPlatform] || undefined}>
+                  <Typography
+                    variant="body2"
+                    color={PLATFORM_COLORS[item.bestBuyPlatform] || undefined}
+                  >
                     {item.bestBuyPlatform?.toUpperCase() || '-'}
                   </Typography>
                 </TableCell>
                 <TableCell align="right">{formatPrice(item.bestBuyPrice)}</TableCell>
                 <TableCell>
-                  <Typography variant="body2" color={PLATFORM_COLORS[item.bestSellPlatform] || undefined}>
+                  <Typography
+                    variant="body2"
+                    color={PLATFORM_COLORS[item.bestSellPlatform] || undefined}
+                  >
                     {item.bestSellPlatform?.toUpperCase() || '-'}
                   </Typography>
                 </TableCell>

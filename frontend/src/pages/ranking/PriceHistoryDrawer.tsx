@@ -6,9 +6,7 @@ import { LineChart } from 'echarts/charts';
 import { GridComponent, TooltipComponent, DataZoomComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { usePriceHistory } from '../../hooks/usePriceHistory';
-import {
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-} from '@mui/material';
+import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 
 echarts.use([LineChart, GridComponent, TooltipComponent, DataZoomComponent, CanvasRenderer]);
 
@@ -59,8 +57,12 @@ export default function PriceHistoryDrawer({ goodId, variantKey, name, open, onC
     <Drawer anchor="right" open={open} onClose={onClose}>
       <Box sx={{ width: 520, p: 2 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-          <Typography variant="h6" noWrap sx={{ maxWidth: 400 }}>{name}</Typography>
-          <IconButton onClick={onClose} size="small"><CloseIcon /></IconButton>
+          <Typography variant="h6" noWrap sx={{ maxWidth: 400 }}>
+            {name}
+          </Typography>
+          <IconButton onClick={onClose} size="small">
+            <CloseIcon />
+          </IconButton>
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
           价差历史（仅关注商品记录）
@@ -74,7 +76,12 @@ export default function PriceHistoryDrawer({ goodId, variantKey, name, open, onC
         ) : (
           <>
             <Box sx={{ mb: 2 }}>
-              <ReactEChartsCore echarts={echarts} option={chartOption} style={{ height: 200 }} notMerge />
+              <ReactEChartsCore
+                echarts={echarts}
+                option={chartOption}
+                style={{ height: 200 }}
+                notMerge
+              />
             </Box>
             <TableContainer>
               <Table size="small">

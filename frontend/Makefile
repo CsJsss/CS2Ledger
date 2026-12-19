@@ -28,6 +28,10 @@ lint: ## Run ESLint on all source files.
 fmt: ## Format source files with Prettier.
 	npm run format
 
+.PHONY: fmt-check
+fmt-check: ## Check source formatting with Prettier.
+	npm run format:check
+
 .PHONY: format
 format: fmt ## Alias for fmt.
 
@@ -36,7 +40,7 @@ typecheck: ## Run TypeScript type checking.
 	npm run typecheck
 
 .PHONY: check
-check: lint typecheck ## Run all quality checks.
+check: fmt-check lint typecheck ## Run formatting, lint and type checks.
 
 ##@ Build
 

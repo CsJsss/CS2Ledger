@@ -3,6 +3,8 @@ SHELL = /usr/bin/env bash -o pipefail
 
 export CGO_ENABLED := 1
 
+WAILS_VERSION := v2.12.0
+
 ##@ General
 
 .PHONY: help
@@ -16,11 +18,12 @@ setup: install-wails ## Install all dev tools, dependencies, and git hooks.
 	git submodule update --init third_party/cs2-uuyp-sdk
 	go mod download
 	go install tool
+	go tool lefthook install
 	cd frontend && npm ci
 
 .PHONY: install-wails
-install-wails: ## Install Wails CLI (optional, for wails dev / wails build).
-	go install github.com/wailsapp/wails/v2/cmd/wails@latest
+install-wails: ## Install the pinned Wails CLI (optional, for wails dev / wails build).
+	go install github.com/wailsapp/wails/v2/cmd/wails@$(WAILS_VERSION)
 
 ##@ Development
 
@@ -29,16 +32,35 @@ dev: ## Start Wails dev server with hot reload.
 	wails dev
 
 .PHONY: fmt
-fmt: ## Run go fmt against all code.
+fmt: ## Format Go and frontend code.
 	go fmt ./...
+	cd frontend && npm run format
+
+.PHONY: fmt-check
+fmt-check: ## Check Go and frontend formatting.
+	@files=$$(git ls-files -z '*.go' | xargs -0 gofmt -l); \
+	if [ -n "$$files" ]; then \
+		echo "Go files need formatting:"; \
+		echo "$$files"; \
+		exit 1; \
+	fi
+	cd frontend && npm run format:check
 
 .PHONY: vet
 vet: ## Run go vet against all code.
 	go vet ./...
 
 .PHONY: lint
-lint: ## Run golangci-lint against all code.
+lint: ## Run Go and frontend linters.
 	go tool golangci-lint run ./...
+	cd frontend && npm run lint
+
+.PHONY: typecheck
+typecheck: ## Run frontend type checking.
+	cd frontend && npm run typecheck
+
+.PHONY: check
+check: fmt-check vet lint typecheck ## Run formatting, vet, lint and type checks.
 
 .PHONY: test
 test: ## Run Go tests.

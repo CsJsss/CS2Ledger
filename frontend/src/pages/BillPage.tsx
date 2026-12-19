@@ -250,7 +250,7 @@ export default function BillPage() {
     };
   }, [chartData]);
 
-  const columns=useBillColumns(accountMap);
+  const columns = useBillColumns(accountMap);
 
   return (
     <Box>

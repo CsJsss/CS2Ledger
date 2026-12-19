@@ -23,7 +23,8 @@ jobs:
         with:
           node-version: "22"
       - run: cd frontend && npm ci && npm run build
-      - run: go tool golangci-lint run --timeout=5m
+      - name: Check formatting and lint
+        run: make check
 
   test:
     runs-on: ubuntu-latest
