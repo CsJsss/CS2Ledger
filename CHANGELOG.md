@@ -33,7 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Repricing a sublet listing while "Enable 0CD sublet" is unchecked may still clear its 0CD setting. Verify the listing in YouPin after repricing.
 - Listings using custom fixed 0CD pricing are not auto-repriced; switch to dynamic pricing in YouPin and resume the listing manually.
-- Inline 0CD pricing on listing and repricing still needs validation with a live account.
 
 ## [0.2.0] - 2026-12-18
 
