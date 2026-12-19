@@ -16,6 +16,7 @@
 - **available_balance / purchase_balance**：平台余额，以分为单位
 - **status**：账户状态（active / expired / error），同步失败时标记为 expired
 - **last_sync_at**：最后同步时间（unix 毫秒），作为增量拉取的 since 参数
+- **auto_sync**：是否参与后台自动同步（由 `migrations/007_account_auto_sync.sql` 添加；CSQAQ 与失效账户除外），全局同步间隔由 `config.yaml` 的 `auto_sync_interval_min` 控制（1–1440 分钟，默认 30）
 
 name 上有唯一索引。
 

@@ -278,8 +278,8 @@ func (e *Executor) executeListAsset(ctx context.Context, acc *model.Account, rea
 }
 
 // subletPricingMinPercent is the platform 0CD pricing floor sent on
-// sublet-open (Steamauto reference uses 95). The platform's final pricing
-// for the opened listing is still verified by readback and manual check.
+// sublet-open. The platform's final pricing for the opened listing is still
+// verified by readback and manual check.
 const subletPricingMinPercent = 95
 
 // executeEnableSublet runs the sublet-open write path with the eligibility
