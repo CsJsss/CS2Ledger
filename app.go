@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	stdsync "sync"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
 	"github.com/CsJsss/CS2Ledger/pkg/orm"
@@ -33,12 +35,15 @@ type DashboardSummary struct {
 }
 
 type App struct {
-	ctx        context.Context
-	log        *logfx.Logger
-	svc        *service.Service
-	syncEngine *sync.Engine
-	lease      leaseauto.LeaseInterface
-	leaseSched *leaseauto.Scheduler
+	ctx             context.Context
+	settingsMu      stdsync.Mutex
+	intervalChanged chan struct{}
+	stopAutoSync    context.CancelFunc
+	log             *logfx.Logger
+	svc             *service.Service
+	syncEngine      *sync.Engine
+	lease           leaseauto.LeaseInterface
+	leaseSched      *leaseauto.Scheduler
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -46,10 +51,14 @@ func (a *App) startup(ctx context.Context) {
 	a.log.Info("Wails started")
 	a.svc.Market().StartAutoRefresh(ctx)
 	a.leaseSched.Start(ctx)
+	autoCtx, cancel := context.WithCancel(ctx)
+	a.stopAutoSync = cancel
+	go runAutoSync(autoCtx, a.GetSettings, a.intervalChanged, a.syncEnabledAccounts)
 }
 
 func (a *App) shutdown(ctx context.Context) {
 	a.log.Info("Wails shutting down")
+	a.stopAutoSync()
 	a.leaseSched.Stop()
 }
 
@@ -61,11 +70,12 @@ func NewApp(
 	leaseSched *leaseauto.Scheduler,
 ) *App {
 	return &App{
-		log:        log,
-		svc:        svc,
-		syncEngine: syncEngine,
-		lease:      lease,
-		leaseSched: leaseSched,
+		intervalChanged: make(chan struct{}, 1),
+		log:             log,
+		svc:             svc,
+		syncEngine:      syncEngine,
+		lease:           lease,
+		leaseSched:      leaseSched,
 	}
 }
 
@@ -100,6 +110,10 @@ func (a *App) UpdateAccountInfo(id uint, name string, cookie string) error {
 		}
 	}
 	return nil
+}
+
+func (a *App) SetAccountAutoSync(id uint, enabled bool) error {
+	return a.svc.Account().SetAccountAutoSync(id, enabled)
 }
 
 func (a *App) DeleteAccount(id uint) error {
@@ -167,7 +181,7 @@ func (a *App) GetDashboardSummary() (*DashboardSummary, error) {
 
 	// Fetch market prices once for all accounts
 	prices, _ := a.svc.Market().GetAllPrices()
-	cfg := a.svc.Config()
+	cfg := a.GetSettings()
 	priceMap := make(map[string]int64, len(prices))
 	for _, p := range prices {
 		switch cfg.PriceSource {
@@ -253,8 +267,9 @@ func (a *App) GetBillChartData(accountID uint, startTime, endTime int64) ([]Dail
 }
 
 type UserSettings struct {
-	PriceSource   string `json:"priceSource"`
-	PriceCacheTTL int    `json:"priceCacheTtl"`
+	AutoSyncIntervalMin int    `json:"autoSyncIntervalMin"`
+	PriceSource         string `json:"priceSource"`
+	PriceCacheTTL       int    `json:"priceCacheTtl"`
 }
 
 func (a *App) GetMarketPrices() ([]platform.PriceInfo, error) {
@@ -262,10 +277,13 @@ func (a *App) GetMarketPrices() ([]platform.PriceInfo, error) {
 }
 
 func (a *App) GetSettings() *UserSettings {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	cfg := a.svc.Config()
 	return &UserSettings{
-		PriceSource:   cfg.PriceSource,
-		PriceCacheTTL: cfg.PriceCacheTTL,
+		AutoSyncIntervalMin: cfg.AutoSyncIntervalMin,
+		PriceSource:         cfg.PriceSource,
+		PriceCacheTTL:       cfg.PriceCacheTTL,
 	}
 }
 
@@ -281,8 +299,20 @@ func (a *App) UpdateSettings(s *UserSettings) error {
 		s.PriceSource = "buff"
 	}
 	cfg := a.svc.Config()
-	if err := cfg.UpdatePriceSettings(s.PriceSource, s.PriceCacheTTL); err != nil {
+	if s.AutoSyncIntervalMin < 1 || s.AutoSyncIntervalMin > 1440 {
+		return errors.New("自动同步间隔应为 1 到 1440 分钟")
+	}
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	changed := cfg.AutoSyncIntervalMin != s.AutoSyncIntervalMin
+	if err := cfg.UpdateSettings(s.PriceSource, s.PriceCacheTTL, s.AutoSyncIntervalMin); err != nil {
 		return err
+	}
+	if changed {
+		select {
+		case a.intervalChanged <- struct{}{}:
+		default:
+		}
 	}
 	a.svc.Market().SetConfig(market.PriceConfig{
 		PriceSource: s.PriceSource,

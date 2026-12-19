@@ -18,7 +18,10 @@ import { useUpdateAccount } from '../hooks/useUpdateAccount';
 import { useDeleteAccount } from '../hooks/useDeleteAccount';
 import { formatCNY } from '../lib/format';
 import { platformLabel, PLATFORM_CSQAQ } from '../lib/constants';
-import type { model } from '../lib/wails';
+import Switch from '@mui/material/Switch';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { SetAccountAutoSync, type model } from '../lib/wails';
 
 export default function AccountsPage() {
   const setSelectedAccount = useUIStore((s) => s.setSelectedAccount);
@@ -36,6 +39,12 @@ export default function AccountsPage() {
   const updateMut = useUpdateAccount();
   const deleteMut = useDeleteAccount();
   const syncMut = useSyncAccount();
+  const queryClient = useQueryClient();
+  const autoSync = useMutation({
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
+      SetAccountAutoSync(id, enabled),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+  });
 
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -116,6 +125,21 @@ export default function AccountsPage() {
         const acc = info.row.original;
         return (
           <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+            {acc.platform !== PLATFORM_CSQAQ && (
+              <FormControlLabel
+                sx={{ m: 0, whiteSpace: 'nowrap' }}
+                label={<Typography variant="body2">自动同步</Typography>}
+                control={
+                  <Switch
+                    size="small"
+                    checked={acc.autoSync}
+                    disabled={autoSync.isPending}
+                    onChange={(_, enabled) => autoSync.mutate({ id: acc.ID, enabled })}
+                    inputProps={{ 'aria-label': `${acc.name} 自动同步` }}
+                  />
+                }
+              />
+            )}
             {acc.platform === PLATFORM_CSQAQ ? (
               <Button
                 size="small"
@@ -208,6 +232,12 @@ export default function AccountsPage() {
           }
           getRowId={(acc) => String(acc.ID)}
         />
+      )}
+
+      {autoSync.isError && (
+        <Alert severity="error" sx={{ mt: 2 }}>
+          自动同步设置失败：{String(autoSync.error)}
+        </Alert>
       )}
 
       {syncMut.isError && (

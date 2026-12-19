@@ -7,6 +7,7 @@ type AccountInterface interface {
 	ListAccounts() ([]model.Account, error)
 	FindAccountByID(id uint) (*model.Account, error)
 	UpdateAccount(*model.Account) error
+	SetAccountAutoSync(id uint, enabled bool) error
 	DeleteAccount(id uint) error
 	UpdateAccountInfo(id uint, name string, cookie string) error
 	UpdateAccountStatus(id uint, status string) error

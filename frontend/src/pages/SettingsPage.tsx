@@ -18,15 +18,19 @@ export default function SettingsPage() {
   const queryClient = useQueryClient();
   const [priceSource, setPriceSource] = useState(DEFAULT_PRICE_SOURCE);
   const [cacheTTL, setCacheTTL] = useState(30);
+  const [intervalMin, setIntervalMin] = useState('30');
+  const minutes = Number(intervalMin);
+  const invalidInterval = !Number.isInteger(minutes) || minutes < 1 || minutes > 1440;
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     GetSettings()
-      .then((s: { priceSource: string; priceCacheTtl: number }) => {
+      .then((s) => {
         if (s) {
           setPriceSource(s.priceSource);
           setCacheTTL(s.priceCacheTtl);
+          setIntervalMin(String(s.autoSyncIntervalMin));
         }
       })
       .catch(() => {});
@@ -34,7 +38,7 @@ export default function SettingsPage() {
 
   const handleSave = async () => {
     try {
-      await UpdateSettings({ priceSource, priceCacheTtl: cacheTTL });
+      await UpdateSettings({ priceSource, priceCacheTtl: cacheTTL, autoSyncIntervalMin: minutes });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['inventory'] });
       setSaved(true);
@@ -82,7 +86,27 @@ export default function SettingsPage() {
           helperText="范围 5-1440 分钟（最长 24 小时）"
         />
 
+        <Typography variant="h6" sx={{ mt: 1 }}>
+          账户同步
+        </Typography>
+        <TextField
+          label="自动同步间隔（分钟）"
+          type="number"
+          value={intervalMin}
+          onChange={(e) => setIntervalMin(e.target.value)}
+          inputProps={{ min: 1, max: 1440, step: 1 }}
+          size="small"
+          fullWidth
+          error={invalidInterval}
+          helperText={
+            invalidInterval
+              ? '请输入 1 至 1440 之间的整数'
+              : '应用运行时生效，适用于账户管理中已开启自动同步的账户。'
+          }
+        />
+
         <Button
+          disabled={invalidInterval}
           variant="contained"
           onClick={() => {
             void handleSave();

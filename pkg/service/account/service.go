@@ -14,6 +14,7 @@ type AccountInterface interface {
 	Create(name, platform, cookie string) (*model.Account, error)
 	Update(a *model.Account) error
 	UpdateInfo(id uint, name string, cookie string) error
+	SetAccountAutoSync(id uint, enabled bool) error
 	Delete(id uint) error
 }
 
@@ -53,6 +54,10 @@ func (s *service) Update(a *model.Account) error {
 
 func (s *service) UpdateInfo(id uint, name string, cookie string) error {
 	return s.orm.UpdateAccountInfo(id, name, cookie)
+}
+
+func (s *service) SetAccountAutoSync(id uint, enabled bool) error {
+	return s.orm.SetAccountAutoSync(id, enabled)
 }
 
 func (s *service) Delete(id uint) error {

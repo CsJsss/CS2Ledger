@@ -30,6 +30,7 @@ type Engine struct {
 	orm     orm.ORMInterface
 	pnlSvc  pnl.PnlInterface
 	mu      sync.Mutex
+	syncing sync.Map
 }
 
 func NewEngine(
@@ -53,9 +54,26 @@ type SyncResult struct {
 }
 
 func (e *Engine) SyncAccount(accountID uint) (*SyncResult, error) {
+	return e.syncAccount(accountID, false)
+}
+
+// AutoSyncAccount rechecks eligibility because earlier accounts may take a while.
+func (e *Engine) AutoSyncAccount(accountID uint) (*SyncResult, error) {
+	return e.syncAccount(accountID, true)
+}
+
+func (e *Engine) syncAccount(accountID uint, automatic bool) (*SyncResult, error) {
+	if _, busy := e.syncing.LoadOrStore(accountID, struct{}{}); busy {
+		return nil, fmt.Errorf("账户正在同步中")
+	}
+	defer e.syncing.Delete(accountID)
 	acc, err := e.loadAccount(accountID)
 	if err != nil {
 		return nil, err
+	}
+
+	if automatic && (!acc.AutoSync || acc.Platform == platform.PlatformCsqaq || acc.Status != orm.AccountStatusActive) {
+		return nil, nil
 	}
 
 	e.log.Info("sync started", "account_id", accountID, "platform", acc.Platform, "name", acc.Name)

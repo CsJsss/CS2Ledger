@@ -13,6 +13,7 @@ type Account struct {
 	PurchaseBalance  int64  `gorm:"not null;default:0" json:"purchaseBalance"`
 	Remark           string `json:"remark"`
 	Status           string `gorm:"not null;default:active" json:"status"`
+	AutoSync         bool   `gorm:"not null;default:false" json:"autoSync"`
 	LastSyncAt       *int64 `json:"lastSyncAt"`
 	BillLastSyncAt   *int64 `json:"billLastSyncAt"`
 }

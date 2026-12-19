@@ -126,6 +126,10 @@ export function SaveLeaseSettings(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SaveLeaseSettings'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function SetAccountAutoSync(arg1, arg2) {
+  return window['go']['main']['App']['SetAccountAutoSync'](arg1, arg2);
+}
+
 export function SetLeasePaused(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SetLeasePaused'](arg1, arg2, arg3, arg4);
 }

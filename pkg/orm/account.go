@@ -25,6 +25,10 @@ func (o *ormImpl) UpdateAccount(a *model.Account) error {
 	return o.db.Save(a).Error
 }
 
+func (o *ormImpl) SetAccountAutoSync(id uint, enabled bool) error {
+	return o.db.Model(&model.Account{}).Where("id = ?", id).Update("auto_sync", enabled).Error
+}
+
 func (o *ormImpl) DeleteAccount(id uint) error {
 	return o.db.Delete(&model.Account{}, id).Error
 }
