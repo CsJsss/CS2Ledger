@@ -99,11 +99,15 @@ make build-dev    # 调试构建
 ### 测试 & 检查
 
 ```bash
-make test         # 运行所有测试
-make lint         # golangci-lint 检查
-make fmt          # 格式化代码
+make check        # 格式化检查、vet、lint 与前端类型检查
+make test         # 运行 Go 测试
+make fmt          # 格式化 Go 和前端代码
+make fmt-check    # 检查 Go 和前端代码格式
+make lint         # 运行 Go 和前端 lint
 make vet          # go vet 检查
 ```
+
+`make setup` 会安装 Git hooks：提交前自动格式化暂存的前端/Go 文件并运行 lint，推送前运行 `make check` 和 Go 测试。
 
 ## 贡献指南
 
