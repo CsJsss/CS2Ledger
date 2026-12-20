@@ -12,6 +12,7 @@ import (
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
 	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
 	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
+	uuyp "github.com/CsJsss/cs2-uuyp-sdk/sdk"
 )
 
 func TestBalanceIgnoresWithdrawalDisplayFlags(t *testing.T) {
@@ -389,5 +390,28 @@ func TestSDKWritesNeverRetry(t *testing.T) {
 				t.Fatalf("write=%v, requests=%v, err=%v", op.Write, f.requests, err)
 			}
 		})
+	}
+}
+
+func TestBalanceUsesSDKVersionAndReportsAPIError(t *testing.T) {
+	f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("App-Version"); got != uuyp.AppVersion {
+			t.Errorf("%s: App-Version = %q, want %q", r.URL.Path, got, uuyp.AppVersion)
+		}
+		switch r.URL.Path {
+		case "/api/common/ClientInfo/AndroidInfo":
+			writeJSON(w, map[string]any{"Code": 0})
+		case "/api/deviceW2":
+			w.WriteHeader(http.StatusBadRequest)
+		case sdk.OpGetBalance().Path:
+			writeJSON(w, map[string]any{"Code": 81234, "Msg": "请更新app至最新版本"})
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	})
+	c := f.client()
+	balance, err := c.GetBalance(t.Context())
+	if balance != nil || err == nil || !strings.Contains(err.Error(), "code=81234 msg=请更新app至最新版本") {
+		t.Fatalf("unexpected balance response: %+v %v", balance, err)
 	}
 }
