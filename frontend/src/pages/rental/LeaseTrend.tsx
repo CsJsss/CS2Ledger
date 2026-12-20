@@ -101,7 +101,8 @@ function LeaseTrendContent({ accountId }: { accountId: number }) {
         {new Date(last.CollectedAt).toLocaleString('zh-CN')} · 已租出 {last.Orders} 件 ·
         每小时保留最近一次完整订单快照，展示最近 720
         个采样点，可拖动滑块或滚轮缩放查看历史数据。各项仅统计有数据的订单，日租售比按同一批订单的日租金合计
-        ÷ 参考价值合计 × 1000 计算；订单缺少参考价时按模板匹配本地行情售价。
+        ÷ 参考价值合计 × 1000 计算；优先使用悠悠整批汇总。逐单统计缺少参考价时，优先匹配最近 24
+        小时的悠悠参考价，其次使用 CSQAQ 自动更新的悠悠售价。
       </Typography>
       <Box
         sx={{

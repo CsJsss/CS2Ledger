@@ -123,11 +123,7 @@ make vet          # go vet 检查
 
 - Go 代码遵循标准 Go 风格，使用 `gofmt` 格式化
 - TypeScript/React 代码使用 Vite 默认配置
-- 提交信息使用 [Conventional Commits](https://www.conventionalcommits.org/) 格式：
-  - `feat:` 新功能
-  - `fix:` 修复
-  - `refactor:` 重构
-  - `chore:` 杂项
+- 提交信息与 PR 标题遵循[开发指南中的命名规范](docs/development.md#提交信息与-pr-标题)
 
 ### 添加新平台
 

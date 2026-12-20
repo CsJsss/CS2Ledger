@@ -946,7 +946,7 @@ func TestOrderDailyRentAndSubletDelivery(t *testing.T) {
 				"orderId": "1", "orderStatus": orderStatusRenting, "orderSubStatus": orderSubStatusRenting,
 				"orderStatusDesc": "租赁中", "leaseDaysDesc": "8天", "leaseAmountDesc": "¥0.31",
 				"leaseExpireTimestamp": 1798332998000,
-				"commodityInfo":        map[string]any{"shortLeasePrice": 31, "longLeasePrice": 31},
+				"commodityInfo":        map[string]any{"shortLeasePrice": 31, "longLeasePrice": 31, "commodityHashName": "AWP | Redline (Minimal Wear)"},
 			},
 			map[string]any{"orderId": "2", "orderStatus": orderStatusReturning, "orderSubStatus": orderSubStatusSubletTransfer, "orderStatusDesc": "待对方确认报价，转租饰品"},
 			map[string]any{"orderId": "3", "orderStatus": orderStatusReturning, "orderSubStatus": orderSubStatusRenting, "orderStatusDesc": "归还中"},
@@ -956,7 +956,7 @@ func TestOrderDailyRentAndSubletDelivery(t *testing.T) {
 	}}))
 	rows, summary, ok, err := f.client().fetchLeasedOut(t.Context())
 	if err != nil || !ok || summary != nil || len(rows) != 4 ||
-		rows[0].DailyRentFen == nil || *rows[0].DailyRentFen != 31 || rows[0].ExpiresAt != 1798332998000 || rows[0].ReferencePrice != 0 ||
+		rows[0].DailyRentFen == nil || *rows[0].DailyRentFen != 31 || rows[0].MarketHashName != "AWP | Redline (Minimal Wear)" || rows[0].ExpiresAt != 1798332998000 || rows[0].ReferencePrice != 0 ||
 		rows[0].OrderStatus != "租赁中" || rows[1].OrderStatus != "待对方确认报价，转租饰品" ||
 		rows[2].OrderStatus != "归还中" || rows[3].OrderStatus != "转交中" ||
 		rows[0].SubletPendingDelivery || !rows[1].SubletPendingDelivery || rows[2].SubletPendingDelivery || !rows[3].SubletPendingDelivery {

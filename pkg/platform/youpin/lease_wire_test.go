@@ -328,6 +328,7 @@ func TestInventoryItemNameWithWear(t *testing.T) {
 		want            string
 	}{
 		{"AWP | 二西莫夫", "0.22", 0, "AWP | 二西莫夫 (久经沙场)"},
+		{"AWP | 二西莫夫 (久经沙场)", "0.22", 0, "AWP | 二西莫夫 (久经沙场)"},
 		{"AWP | 二西莫夫", "", 0.22, "AWP | 二西莫夫 (久经沙场)"},
 		{"AWP | 二西莫夫", "", 0, "AWP | 二西莫夫"},
 		{"AK-47", "", 0.06, "AK-47 (崭新出厂)"},

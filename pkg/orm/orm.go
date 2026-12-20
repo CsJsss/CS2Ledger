@@ -67,6 +67,7 @@ func NewTestORM() (ORMInterface, *GormDB, error) {
 		&model.LeaseTarget{},
 		&model.LeaseAction{},
 		&model.LeaseTrendPoint{},
+		&model.LeaseReferencePrice{},
 	); err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, fmt.Errorf("orm: automigrate: %w", err)
@@ -81,6 +82,10 @@ func NewTestORM() (ORMInterface, *GormDB, error) {
 		return nil, nil, fmt.Errorf("orm: create index: %w", err)
 	}
 
+	if err := gormDB.Exec("CREATE TABLE market_prices (market_hash_name TEXT UNIQUE, youpin_price REAL, updated_at INTEGER NOT NULL)").Error; err != nil {
+		_ = sqlDB.Close()
+		return nil, nil, err
+	}
 	// Lease indexes mirror migrations/006_lease_auto.sql (partial unique
 	// indexes are not supported by AutoMigrate).
 	leaseIndexes := []string{

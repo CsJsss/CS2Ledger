@@ -992,3 +992,25 @@ func TestUrgeDelivery_ErrorClassification(t *testing.T) {
 		}
 	})
 }
+
+func TestListAsset_RejectedBatchWithSuccessMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data []listAssetResult
+		want string
+	}{
+		{"matching detail", []listAssetResult{{AssetID: 456, Remark: "其他资产"}, {AssetID: 123, Remark: "租金超出范围"}}, "租金超出范围（平台错误码 7000002）"},
+		{"other asset", []listAssetResult{{AssetID: 456, Remark: "其他资产"}}, "平台拒绝上架，未返回具体原因（平台错误码 7000002）"},
+		{"conflicting status", []listAssetResult{{AssetID: 123, Status: 1, Remark: "成功"}}, "平台拒绝上架，未返回具体原因（平台错误码 7000002）"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLeaseFixture(t, routeServer(leaseRoute{path: listAssetPath, handler: func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, map[string]any{"Code": 7000002, "Msg": "成功", "Data": tc.data})
+			}}))
+			receipt, err := f.client().ListAsset(t.Context(), platform.ListRequest{AssetID: "123", ShortFen: 100, DepositFen: 12345, MaxDays: 30, CompensationType: int64p(7)})
+			if err != nil || receipt.Status != platform.ReceiptRejected || len(receipt.Items) != 1 || receipt.Items[0].Reason != tc.want {
+				t.Fatalf("receipt=%+v err=%v", receipt, err)
+			}
+		})
+	}
+}
