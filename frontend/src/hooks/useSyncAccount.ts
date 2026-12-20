@@ -7,6 +7,7 @@ const syncedQueries = new Set([
   'accounts',
   'dashboard',
   'inventory',
+  'inventoryProfits',
   'itemDetail',
   'dailyBuys',
   'dailySells',

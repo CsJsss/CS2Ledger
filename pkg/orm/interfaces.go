@@ -41,6 +41,9 @@ type InventoryGroupKey struct {
 }
 
 type InventoryInterface interface {
+	GetInventoryProfits(accountID uint) (*model.InventoryProfitReport, error)
+	SaveInventoryProfits(model.InventoryProfitSnapshot, []model.InventoryProfit) error
+
 	UpsertInventory(*model.InventoryItem) error
 	RemoveInventoryByAssetID(accountID uint, assetID string) error
 	FindInventoryByAccount(accountID uint, status string) ([]model.InventoryItem, error)

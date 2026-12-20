@@ -36,6 +36,8 @@ export function GetDashboardSummary():Promise<main.DashboardSummary>;
 
 export function GetInventory(arg1:number,arg2:string,arg3:string,arg4:number,arg5:number,arg6:string,arg7:string):Promise<inventory.PaginatedGroups>;
 
+export function GetInventoryProfits(arg1:number):Promise<model.InventoryProfitReport>;
+
 export function GetItemDetail(arg1:number,arg2:string):Promise<inventory.ItemDetail>;
 
 export function GetLeaseActiveAnalysis(arg1:number):Promise<leaseauto.LeaseActiveAnalysis>;

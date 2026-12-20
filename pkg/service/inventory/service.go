@@ -67,6 +67,8 @@ type PaginatedGroups struct {
 }
 
 type InventoryInterface interface {
+	GetInventoryProfits(accountID uint) (*model.InventoryProfitReport, error)
+
 	List(accountID uint, status string) ([]model.InventoryItem, error)
 	GetItemDetail(accountID uint, assetID string) (*ItemDetail, error)
 	ListGroups(accountID uint, status, weaponType string, page, pageSize int, sortBy, sortDir string) (*PaginatedGroups, error)
@@ -531,4 +533,15 @@ func plPercent(g InventoryGroup) float64 {
 
 func marketTotal(g InventoryGroup) int64 {
 	return ptrValue(g.MarketPrice) * g.TotalQuantity
+}
+
+func (s *service) GetInventoryProfits(accountID uint) (*model.InventoryProfitReport, error) {
+	acc, err := s.orm.FindAccountByID(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if acc.Platform != platform.PlatformYoupin {
+		return nil, errors.New("持仓收益目前仅支持悠悠有品账号")
+	}
+	return s.orm.GetInventoryProfits(accountID)
 }

@@ -40,6 +40,7 @@ Token-based（JWT Bearer）。用户在悠悠有品 App 中抓包获取 `Authori
 - **买入历史**：分页 POST，`orderStatus=340`（已完成），`paymentAmount` 单位为分
 - **卖出历史**：分页 POST，结构与买入相同
 - **余额和账单**：`GetBalance` 查询账户余额，`GetBillHistory` 拉取资金流水。租赁收益以同步到本地的账单为准。
+- **持仓收益**：仅悠悠账号在同步时读取 `POST /api/youpin/commodity-agg/inventory/trend/data`，使用 `queryType=1`、每页 50 条，从第 1 页读取到 `lastPageFlag=1`。按 `templateUniqueKey` 识别合并明细。购入价、市场价、涨跌和涨跌幅分别来自 `assetBuyPrice`、`marketPrice`、`profitAndLossPrice`、`profitAndLossRange`。空值保留为未知。账号汇总直接使用首页的总额和收益率，独立于持仓列表的 CSQAQ 行情设置。分页或保存失败时保留上次结果并返回同步警告。
 - **租赁接口**：悠悠有品通过 `LeaseReader` 读取库存、订单、转租资格、普通/0CD/临期 0CD 挂单和行情，通过 `LeaseWriter` 提交普通上架、挂单调价及订单开启转租，通过可选 `LeaseUrger` 提交转租催发货。勾选 0CD 时上架与调价同步携带动态定价配置并回查；租售同挂调价仍受限。转租调价在未勾选 0CD 时可能关闭挂单的 0CD 配置，详见[平台实测记录](youpin-lease-gray-runbook.md)。
 
 ## C5 (openapi.c5game.com)

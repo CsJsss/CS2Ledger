@@ -50,6 +50,10 @@ export function GetInventory(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
   return window['go']['main']['App']['GetInventory'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
+export function GetInventoryProfits(arg1) {
+  return window['go']['main']['App']['GetInventoryProfits'](arg1);
+}
+
 export function GetItemDetail(arg1, arg2) {
   return window['go']['main']['App']['GetItemDetail'](arg1, arg2);
 }

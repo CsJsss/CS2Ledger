@@ -14,6 +14,7 @@ import (
 	"github.com/CsJsss/CS2Ledger/pkg/platform/factory"
 	"github.com/CsJsss/CS2Ledger/pkg/service/pnl"
 	"github.com/CsJsss/CS2Ledger/pkg/utils"
+	"github.com/CsJsss/CS2Ledger/pkg/utils/dateutil"
 	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
 )
 
@@ -126,10 +127,18 @@ func (e *Engine) syncAccount(ctx context.Context, accountID uint, automatic bool
 
 	e.updateAccountMeta(accountID, balance, maxTradeMs, maxBillMs, len(warnings) > 0)
 
+	// A failed optional snapshot must not change trade or bill cursors.
+	if reader, ok := client.(inventoryProfitReader); ok && acc.Platform == platform.PlatformYoupin {
+		if err := e.syncInventoryProfits(ctx, accountID, reader); err != nil {
+			e.log.Warn("inventory profit sync failed", "account_id", accountID, "err", err)
+			result.Warnings = append(result.Warnings, "悠悠持仓收益同步失败，未更新持仓收益数据")
+		}
+	}
+
 	e.log.Info("completed",
 		"new_trades", result.NewTrades,
 		"new_pnl", result.NewPnl,
-		"warnings", len(warnings),
+		"warnings", len(result.Warnings),
 	)
 
 	return result, nil
@@ -409,3 +418,21 @@ var Module = fx.Module("sync",
 	logfx.WithComponent("sync"),
 	fx.Provide(NewEngine, NewScheduler),
 )
+
+type inventoryProfitReader interface {
+	GetInventoryProfits(context.Context) (model.InventoryProfitSnapshot, []model.InventoryProfit, error)
+}
+
+func (e *Engine) syncInventoryProfits(ctx context.Context, id uint, reader inventoryProfitReader) error {
+	snapshot, items, err := reader.GetInventoryProfits(ctx)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	snapshot.AccountID = id
+	snapshot.SyncedAt = time.Now().UnixMilli()
+	snapshot.Day, _ = dateutil.FormatTimestamp(snapshot.SyncedAt)
+	return e.orm.SaveInventoryProfits(snapshot, items)
+}
