@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
@@ -295,6 +296,18 @@ func (c *Client) GetBalance(ctx context.Context) (*platform.Balance, error) {
 		return nil, fmt.Errorf("youpin balance: %w", err)
 	}
 	if result.Code != 0 {
+		detail := strings.TrimSpace(result.Msg)
+		if result.Code == 81234 {
+			var update struct {
+				AppVersion string
+			}
+			if json.Unmarshal(result.Data, &update) == nil && update.AppVersion != "" {
+				detail += "（平台建议版本 " + update.AppVersion + "）"
+			}
+		}
+		if detail != "" {
+			return nil, fmt.Errorf("youpin balance: API error code=%d: %s", result.Code, detail)
+		}
 		return nil, fmt.Errorf("youpin balance: API error code=%d", result.Code)
 	}
 
@@ -406,7 +419,13 @@ func (c *Client) doRequest(ctx context.Context, op sdk.Operation, query map[stri
 		c.SetBaseURL(c.BaseURL)
 		return c.DoRequestNoRetry(ctx, op.Method, op.Path, query, body, c.session.Headers())
 	}
-	return c.DoRequest(ctx, op.Method, op.Path, query, body, c.session.Headers())
+	headers := c.session.Headers()
+	// The payment endpoint returns 81234 for the pinned SDK's 5.28.3 on some accounts.
+	// Limit this override to that SDK version and the verified balance route.
+	if op == sdk.OpGetBalance() && headers.Get("App-Version") == "5.28.3" {
+		headers.Set("App-Version", "5.36.1")
+	}
+	return c.DoRequest(ctx, op.Method, op.Path, query, body, headers)
 }
 
 func (c *Client) call(ctx context.Context, op sdk.Operation, query map[string]string, reqBody any, result any) error {
