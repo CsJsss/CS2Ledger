@@ -1496,8 +1496,8 @@ func TestPlan_FreeRentTemplateNamePattern(t *testing.T) {
 	if e.SuggestedShortFen == nil || *e.SuggestedShortFen != 71 {
 		t.Fatalf("free-rent cap must produce target 71, got %v (%q; pricing %q)", e.SuggestedShortFen, e.Reason, e.PricingReason)
 	}
-	if e.Action != "none" || !strings.Contains(e.Reason, "变动 0 分") {
-		t.Fatalf("current price already equals capped target, got %v %q", e.Action, e.Reason)
+	if e.Action != "reprice" || e.desiredMaxDays == nil || *e.desiredMaxDays != 30 || e.SuggestedLongFen == nil || *e.SuggestedLongFen != 71 {
+		t.Fatalf("extend even at unchanged capped price: %+v", e)
 	}
 }
 
@@ -1626,7 +1626,7 @@ func TestPlan_OpenableOrderSimulationWithoutAssetID(t *testing.T) {
 	}
 }
 
-func TestPlan_ZeroCDLongMissingWhenMaxDaysBelowLongDays(t *testing.T) {
+func TestPlan_ZeroCDExtendAndSetMissingLongRent(t *testing.T) {
 	snap := completeSnap()
 	l := listing("c-zc", "a-zc", "tpl-zc", "M9 刺刀（★） | 致命紫罗兰 (久经沙场)", platform.LeaseChannelZeroCD, 220, nil)
 	l.MaxDays = 15
@@ -1643,8 +1643,9 @@ func TestPlan_ZeroCDLongMissingWhenMaxDaysBelowLongDays(t *testing.T) {
 		t.Fatalf("Plan: %v", err)
 	}
 	e := entryBy(t, res, "listing", "c-zc")
-	if e.Action != "reprice" || e.SuggestedShortFen == nil || e.SuggestedLongFen != nil {
-		t.Fatalf("zero_cd listing with maxDays < longLeaseDays should reprice short only, got %v %q short=%v long=%v", e.Action, e.Reason, e.SuggestedShortFen, e.SuggestedLongFen)
+	if e.Action != "reprice" || *e.MaxDays != 15 || e.desiredMaxDays == nil || *e.desiredMaxDays != 30 ||
+		e.SuggestedLongFen == nil || *e.SuggestedLongFen != 167 || *e.SuggestedShortFen != 187 {
+		t.Fatalf("extend and set long rent while retaining short rent cut limit: %+v", e)
 	}
 }
 
@@ -1839,5 +1840,38 @@ func TestPlan_SameTemplateAssetRatiosAndRepeatedCuts(t *testing.T) {
 		if q.calls["tpl"] != 1 {
 			t.Fatal("expected a single market fetch")
 		}
+	}
+}
+
+func TestSubletTermExtensionGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		channel       platform.LeaseChannel
+		enabled       bool
+		days, maxDays int64
+		cooling       bool
+	}{
+		{"normal", platform.LeaseChannelNormal, true, 15, 30, false},
+		{"disabled", platform.LeaseChannelZeroCD, false, 15, 30, false},
+		{"longer", platform.LeaseChannelZeroCD, true, 60, 30, false},
+		{"short policy", platform.LeaseChannelZeroCD, true, 8, 15, false},
+		{"unknown days", platform.LeaseChannelZeroCD, true, 0, 30, false},
+		{"cooldown", platform.LeaseChannelZeroCD, true, 15, 30, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultPricingConfig()
+			cfg.LongEnabled, cfg.LongLeaseDays = tc.enabled, 30
+			l := listing("c", "a", "tpl", "knife", tc.channel, 100, nil)
+			l.MaxDays = tc.days
+			prev := &model.LeaseTarget{}
+			if tc.cooling {
+				prev.LastPriceChangeAt = nowMs - 100
+			}
+			entry := PlanEntry{}
+			action, _ := newPlanner().decideListingReprice(&entry, l, prev, suggestion{Short: 110, Long: int64p(90)}, cfg, nowMs, tc.maxDays)
+			if entry.desiredMaxDays != nil || (tc.cooling && action != "none") {
+				t.Fatalf("unexpected extension: %s %+v", action, entry)
+			}
+		})
 	}
 }

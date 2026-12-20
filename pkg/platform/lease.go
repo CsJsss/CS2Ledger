@@ -258,7 +258,7 @@ type RepriceTerms struct {
 	ZeroCD           *ZeroCDTerms // 挂单 0CD 租金配置（可能缺失）
 }
 
-// RepriceRequest changes only the authorized daily-rent fields; Preserve
+// RepriceRequest updates rents and optionally extends a sublet listing. Preserve
 // carries the original terms read back by the precheck.
 type RepriceRequest struct {
 	ZeroCD          *ListZeroCDConfig
@@ -267,6 +267,7 @@ type RepriceRequest struct {
 	Channel         LeaseChannel // optional channel hint; zero-CD writes must be verified separately
 	CommodityID     string
 	DesiredShortFen int64
+	DesiredMaxDays  *int64 // nil = 保留原租期
 	DesiredLongFen  *int64 // nil = 保留原长租价（预检回读）
 	Preserve        RepriceTerms
 }

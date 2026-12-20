@@ -98,7 +98,7 @@ func (s *service) simulate(ctx context.Context, reader platform.LeaseReader, pol
 			entry.Action, entry.Reason = "none", "模拟未通过："+reason
 		} else {
 			a.Reason = "模拟通过，未提交"
-			if entry.Action == "list_asset" && entry.Reason != "" {
+			if (entry.Action == "list_asset" || entry.desiredMaxDays != nil) && entry.Reason != "" {
 				a.Reason = "模拟通过，未提交。" + entry.Reason
 			}
 			if entry.Action == "enable_sublet" {
@@ -128,13 +128,20 @@ func (s *service) simulate(ctx context.Context, reader platform.LeaseReader, pol
 }
 
 func simulateRepricePrecheck(ctx context.Context, reader platform.LeaseReader, e PlanEntry) string {
-	pc, ok := reader.(interface {
+	var terms *platform.RepriceTerms
+	var err error
+	switch pc := reader.(type) {
+	case interface {
+		RepricePrecheckChannel(context.Context, string, platform.LeaseChannel) (*platform.RepriceTerms, error)
+	}:
+		terms, err = pc.RepricePrecheckChannel(ctx, e.ExternalID, e.Channel)
+	case interface {
 		RepricePrecheck(context.Context, string) (*platform.RepriceTerms, error)
-	})
-	if !ok {
+	}:
+		terms, err = pc.RepricePrecheck(ctx, e.ExternalID)
+	default:
 		return "平台不支持只读调价预检"
 	}
-	terms, err := pc.RepricePrecheck(ctx, e.ExternalID)
 	if err != nil || terms == nil {
 		return "未取得调价预检条款"
 	}

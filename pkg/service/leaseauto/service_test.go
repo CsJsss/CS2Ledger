@@ -1136,7 +1136,10 @@ func TestSettingsPersistRatioAndPatterns(t *testing.T) {
 type simulationReader struct{ *mockReader }
 
 func (*simulationReader) LeaseWritesVerified() bool { return false }
-func (*simulationReader) RepricePrecheck(context.Context, string) (*platform.RepriceTerms, error) {
+func (*simulationReader) RepricePrecheckChannel(_ context.Context, _ string, channel platform.LeaseChannel) (*platform.RepriceTerms, error) {
+	if channel != platform.LeaseChannelZeroCD {
+		return nil, errors.New("expected zero_cd precheck")
+	}
 	return &platform.RepriceTerms{IsCanLease: true, CurrentShortFen: 106, CurrentLongFen: int64p(98), DepositFen: 10000, MaxDays: 30}, nil
 }
 
