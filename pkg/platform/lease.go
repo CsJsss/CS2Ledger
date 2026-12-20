@@ -75,6 +75,7 @@ type LeaseInventoryItem struct {
 // LeaseOrder is an active leased-out order (lease/out/list orderDataList);
 // terminal states are excluded by the adapter.
 type LeaseOrder struct {
+	MarketHashName        string
 	DailyRentFen          *int64
 	SubletPendingDelivery bool
 	PendingDelivery       bool

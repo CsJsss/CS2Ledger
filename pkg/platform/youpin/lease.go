@@ -139,12 +139,13 @@ type leaseOrderListData struct {
 }
 
 type orderCommodityInfo struct {
-	ShortLeasePrice flexNumber `json:"shortLeasePrice"` // 分/天（抓包为整数分）
-	LongLeasePrice  flexNumber `json:"longLeasePrice"`  // 分/天
-	Name            string     `json:"name"`
-	SteamAssetID    flexID     `json:"steamAssetId"`
-	TemplateID      flexID     `json:"templateId"`
-	ReferencePrice  flexNumber `json:"referencePrice"`
+	CommodityHashName string     `json:"commodityHashName"`
+	ShortLeasePrice   flexNumber `json:"shortLeasePrice"` // 分/天（抓包为整数分）
+	LongLeasePrice    flexNumber `json:"longLeasePrice"`  // 分/天
+	Name              string     `json:"name"`
+	SteamAssetID      flexID     `json:"steamAssetId"`
+	TemplateID        flexID     `json:"templateId"`
+	ReferencePrice    flexNumber `json:"referencePrice"`
 }
 
 func (info orderCommodityInfo) referenceFen() int64 {
@@ -613,7 +614,8 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, *pl
 		rent := it.dailyRentFen()
 		subletPending := it.isSubletPendingDelivery()
 		orders = append(orders, platform.LeaseOrder{
-			DailyRentFen: rent, SubletPendingDelivery: subletPending,
+			MarketHashName: it.CommodityInfo.CommodityHashName,
+			DailyRentFen:   rent, SubletPendingDelivery: subletPending,
 			PendingDelivery: subletPending || status == "待发货" || status == "待卖家发货" || status == "待出租方发货" || status == "等待发货",
 			ReferencePrice:  it.CommodityInfo.referenceFen(),
 			OrderID:         it.OrderID.String(),
@@ -820,6 +822,9 @@ func itemNameWithWear(shotName, abradeStr string, abrade float64) string {
 		label = "破损不堪"
 	default:
 		label = "战痕累累"
+	}
+	if strings.HasSuffix(shotName, " ("+label+")") {
+		return shotName
 	}
 	return shotName + " (" + label + ")"
 }

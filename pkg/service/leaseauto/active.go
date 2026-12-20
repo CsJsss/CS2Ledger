@@ -31,7 +31,8 @@ type LeaseActiveAnalysis struct {
 	AccountID       uint
 	CollectedAt     int64
 	Orders          []LeaseActiveOrder
-	PendingExcluded int // pending-delivery / sublet-pending orders not counted
+	PendingExcluded int                         // pending-delivery / sublet-pending orders not counted
+	PlatformSummary *platform.LeaseOrderSummary // Entire query, potentially including pending orders.
 }
 
 // GetLeaseActiveAnalysis reads the current leased-out order list and returns
@@ -63,9 +64,10 @@ func (s *service) GetLeaseActiveAnalysis(ctx context.Context, accountID uint) (*
 
 	refs := s.fallbackReferencePrices(snap.LeasedOut)
 	out := &LeaseActiveAnalysis{
-		AccountID:   accountID,
-		CollectedAt: snap.CollectedAt,
-		Orders:      make([]LeaseActiveOrder, 0, len(snap.LeasedOut)),
+		AccountID:       accountID,
+		PlatformSummary: snap.LeasedOutSummary,
+		CollectedAt:     snap.CollectedAt,
+		Orders:          make([]LeaseActiveOrder, 0, len(snap.LeasedOut)),
 	}
 	for _, o := range snap.LeasedOut {
 		if o.PendingDelivery || o.SubletPendingDelivery {
@@ -80,10 +82,7 @@ func (s *service) GetLeaseActiveAnalysis(ctx context.Context, accountID uint) (*
 		if category == "" {
 			category = platform.LeaseCategory(name)
 		}
-		ref := o.ReferencePrice
-		if ref <= 0 && o.TemplateID != "" {
-			ref = refs[o.TemplateID]
-		}
+		ref := refs.resolve(o)
 		var rent *int64
 		if o.DailyRentFen != nil {
 			v := *o.DailyRentFen

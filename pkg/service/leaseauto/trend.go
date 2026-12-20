@@ -1,8 +1,6 @@
 package leaseauto
 
 import (
-	"math"
-	"strconv"
 	"time"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
@@ -14,6 +12,7 @@ func (s *service) ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error
 }
 
 func (s *service) recordTrend(accountID uint, snap *platform.LeaseSnapshot) {
+	s.recordReferences(snap)
 	if !snap.Complete[platform.LeaseSourceLeasedOut] || snap.CollectedAt <= 0 {
 		return
 	}
@@ -26,54 +25,18 @@ func (s *service) recordTrend(accountID uint, snap *platform.LeaseSnapshot) {
 	}
 }
 
-// fallbackReferencePrices resolves reference value from the local Youpin
-// market snapshot (goods_prices.yyyp_sell_price) when out/list omits it.
-// It matches by Youpin template ID (goods_prices.yyyp_id).
-func (s *service) fallbackReferencePrices(orders []platform.LeaseOrder) map[string]int64 {
-	ids := make([]int, 0)
-	seen := map[int]bool{}
-	for _, o := range orders {
-		if o.ReferencePrice > 0 || o.TemplateID == "" {
-			continue
-		}
-		id, err := strconv.Atoi(o.TemplateID)
-		if err != nil || id <= 0 || seen[id] {
-			continue
-		}
-		seen[id] = true
-		ids = append(ids, id)
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	prices, err := s.orm.FindGoodsPricesByYyypIDs(ids)
-	if err != nil {
-		if s.log != nil {
-			s.log.Warn("lease: trend market price lookup failed", "err", err)
-		}
-		return nil
-	}
-	out := make(map[string]int64, len(prices))
-	for _, p := range prices {
-		if p.YyypSellPrice > 0 {
-			out[strconv.Itoa(p.YyypID)] = int64(math.Round(p.YyypSellPrice * 100))
-		}
-	}
-	return out
-}
-
 func (s *service) leaseTrendPoint(accountID uint, snap platform.LeaseSnapshot) model.LeaseTrendPoint {
 	if snap.LeasedOutSummary != nil {
-		return leaseTrendPointWithRefs(accountID, snap, nil)
+		return leaseTrendPointWithRefs(accountID, snap, referencePrices{})
 	}
 	return leaseTrendPointWithRefs(accountID, snap, s.fallbackReferencePrices(snap.LeasedOut))
 }
 
 func leaseTrendPoint(accountID uint, snap platform.LeaseSnapshot) model.LeaseTrendPoint {
-	return leaseTrendPointWithRefs(accountID, snap, nil)
+	return leaseTrendPointWithRefs(accountID, snap, referencePrices{})
 }
 
-func leaseTrendPointWithRefs(accountID uint, snap platform.LeaseSnapshot, fallbackRefs map[string]int64) model.LeaseTrendPoint {
+func leaseTrendPointWithRefs(accountID uint, snap platform.LeaseSnapshot, fallbackRefs referencePrices) model.LeaseTrendPoint {
 	point := model.LeaseTrendPoint{AccountID: accountID, Hour: snap.CollectedAt / time.Hour.Milliseconds(), CollectedAt: snap.CollectedAt}
 	// Prefer the platform's own summary (out/list statisticsDataDesc): it
 	// covers the full query and matches the Youpin app's daily rent/value.
@@ -95,10 +58,7 @@ func leaseTrendPointWithRefs(accountID uint, snap platform.LeaseSnapshot, fallba
 		if o.PendingDelivery || o.SubletPendingDelivery {
 			continue
 		}
-		ref := o.ReferencePrice
-		if ref <= 0 && o.TemplateID != "" {
-			ref = fallbackRefs[o.TemplateID]
-		}
+		ref := fallbackRefs.resolve(o)
 		point.Orders++
 		if ref > 0 {
 			point.ValueCount++

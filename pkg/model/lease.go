@@ -169,3 +169,14 @@ type LeaseTrendPoint struct {
 	ValueFen     int64
 	Permille     *float64
 }
+
+const LeasePricePlatformUUYP = "uuyp"
+
+// LeaseReferencePrice stores the latest price per platform and full item name.
+type LeaseReferencePrice struct {
+	Platform   string `gorm:"primaryKey"`
+	ItemName   string `gorm:"primaryKey"`
+	PriceFen   int64
+	Source     string
+	ObservedAt int64
+}

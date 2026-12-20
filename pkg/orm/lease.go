@@ -23,6 +23,9 @@ var ErrLeaseActionInFlight = errors.New("lease action already in flight")
 
 // LeaseInterface is the persistence surface for lease automation.
 type LeaseInterface interface {
+	LeaseMarketPrices([]string) (map[string]int64, error)
+	SaveLeaseReferencePrices([]model.LeaseReferencePrice) error
+	LeaseReferencePricesSince(string, int64) ([]model.LeaseReferencePrice, error)
 	SaveLeaseTrend(*model.LeaseTrendPoint) error
 	ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error)
 	SaveLeaseSettings(*model.LeasePolicy, []model.LeasePolicy) error
@@ -307,4 +310,40 @@ func (o *ormImpl) ListLeaseTrend(accountID uint) ([]model.LeaseTrendPoint, error
 	err := o.db.Where("account_id = ?", accountID).Order("hour DESC").Limit(720).Find(&rows).Error
 	slices.Reverse(rows)
 	return rows, err
+}
+
+func (o *ormImpl) SaveLeaseReferencePrices(rows []model.LeaseReferencePrice) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return o.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "platform"}, {Name: "item_name"}},
+		DoUpdates: clause.AssignmentColumns([]string{"price_fen", "source", "observed_at"}),
+		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "excluded.observed_at > lease_reference_prices.observed_at"}}},
+	}).CreateInBatches(rows, 150).Error
+}
+
+func (o *ormImpl) LeaseReferencePricesSince(platform string, since int64) ([]model.LeaseReferencePrice, error) {
+	var rows []model.LeaseReferencePrice
+	err := o.db.Where("platform = ? AND observed_at >= ?", platform, since).Find(&rows).Error
+	return rows, err
+}
+
+// LeaseMarketPrices reads the automatic CSQAQ feed. Prices in market_prices are yuan.
+func (o *ormImpl) LeaseMarketPrices(names []string) (map[string]int64, error) {
+	var rows []struct {
+		MarketHashName string
+		PriceFen       int64
+	}
+	err := o.db.Table("market_prices").
+		Select("market_hash_name, CAST(ROUND(youpin_price * 100) AS INTEGER) AS price_fen").
+		Where("market_hash_name IN ? AND youpin_price > 0", names).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	prices := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		prices[row.MarketHashName] = row.PriceFen
+	}
+	return prices, nil
 }

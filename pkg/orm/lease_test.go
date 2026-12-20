@@ -509,3 +509,45 @@ func TestLeaseTrendLatestPerAccountHour(t *testing.T) {
 		t.Fatalf("%+v %v", rows, err)
 	}
 }
+
+func TestLeaseReferenceMigrationAndUpsert(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	files := repoFSForTest(t)
+	if _, _, err = NewORM(db, migrationsBefore{files, "012_"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO lease_reference_prices VALUES
+ ('1','同名',100,'inventory',1),('2','同名',200,'listings',2)`); err != nil {
+		t.Fatal(err)
+	}
+	o, _, err := NewORM(db, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := o.LeaseReferencePricesSince("uuyp", 0)
+	if err != nil || len(migrated) != 1 || migrated[0].PriceFen != 200 || migrated[0].ItemName != "同名" {
+		t.Fatalf("migration: %+v err=%v", migrated, err)
+	}
+	row := model.LeaseReferencePrice{Platform: "uuyp", ItemName: "爪子刀（★） | 自由之手 (久经沙场)", PriceFen: 277000, Source: "inventory", ObservedAt: 10}
+	for _, at := range []int64{10, 20, 15} {
+		row.ObservedAt = at
+		if err = o.SaveLeaseReferencePrices([]model.LeaseReferencePrice{row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row.Platform = "other"
+	row.PriceFen = 123
+	row.ObservedAt = 30
+	if err = o.SaveLeaseReferencePrices([]model.LeaseReferencePrice{row}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := o.LeaseReferencePricesSince("uuyp", 15)
+	if err != nil || len(rows) != 1 || rows[0].ObservedAt != 20 || rows[0].PriceFen != 277000 {
+		t.Fatalf("prices=%+v err=%v", rows, err)
+	}
+}

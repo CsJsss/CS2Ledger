@@ -92,7 +92,13 @@ func mockQuotesTpl(tpl string, shorts ...int64) []platform.Quote {
 
 func mkService(t *testing.T, reader platform.LeaseReader) (LeaseInterface, orm.ORMInterface) {
 	t.Helper()
-	o, _, err := orm.NewTestORM()
+	svc, o, _ := mkServiceDB(t, reader)
+	return svc, o
+}
+
+func mkServiceDB(t *testing.T, reader platform.LeaseReader) (LeaseInterface, orm.ORMInterface, *orm.GormDB) {
+	t.Helper()
+	o, db, err := orm.NewTestORM()
 	if err != nil {
 		t.Fatalf("test orm: %v", err)
 	}
@@ -107,7 +113,14 @@ func mkService(t *testing.T, reader platform.LeaseReader) (LeaseInterface, orm.O
 	}, func(*model.Account) (platform.LeaseWriter, error) {
 		return nil, errors.New("no writer")
 	}, func() time.Time { return time.UnixMilli(nowMs) })
-	return svc, o
+	return svc, o, db
+}
+
+func seedLeaseMarket(t *testing.T, db *orm.GormDB, name string, price float64) {
+	t.Helper()
+	if err := db.Exec("INSERT INTO market_prices (market_hash_name,youpin_price,updated_at) VALUES (?,?,?)", name, price, nowMs/1000).Error; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func mkAccount(o orm.ORMInterface, platformName string) *model.Account {
@@ -893,17 +906,15 @@ func TestRefreshLeaseStateRecordsTrend(t *testing.T) {
 
 func TestRefreshLeaseStateRecordsTrendWithMarketValueFallback(t *testing.T) {
 	snap := baseSnap()
-	snap.LeasedOut = []platform.LeaseOrder{{OrderID: "o-1", TemplateID: "42", DailyRentFen: int64p(120)}}
+	snap.LeasedOut = []platform.LeaseOrder{{OrderID: "o-1", MarketHashName: "AK-47 | Redline", DailyRentFen: int64p(120)}}
 	reader := &mockReader{snap: snap}
-	svc, o := mkService(t, reader)
+	svc, o, db := mkServiceDB(t, reader)
 	acc := mkAccount(o, platform.PlatformYoupin)
 	policies := svcPolicies(acc)
 	if err := o.CreateLeasePolicy(&policies[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.UpsertGoodsPrice(&model.GoodsPrice{GoodID: 1, VariantKey: "", Name: "AK-47 | Redline", MarketHashName: "AK-47 | Redline", YyypID: 42, YyypSellPrice: 1000}); err != nil {
-		t.Fatal(err)
-	}
+	seedLeaseMarket(t, db, "AK-47 | Redline", 1000)
 	if err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
 		t.Fatalf("RefreshLeaseState: %v", err)
 	}
