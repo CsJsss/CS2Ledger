@@ -1,5 +1,6 @@
 # 项目文档索引
 
+- 了解产品定位和功能规划 → [项目概览](docs/project-overview.md)
 - 开发、测试、提交代码或创建 PR → [开发指南](docs/development.md)
 - 了解系统结构 → [架构总览](design/architecture-overview.md) · [后端](design/backend-architecture.md) · [前端](design/frontend-architecture.md)
 - 修改数据表或迁移 → [数据库设计](design/database-schema.md)
