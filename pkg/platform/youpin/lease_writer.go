@@ -669,21 +669,38 @@ func (c *Client) listAssetCore(ctx context.Context, req platform.ListRequest) (p
 	if err := json.Unmarshal(respBody, &resp); err != nil {
 		return platform.Receipt{}, fmt.Errorf("list asset envelope: %w", err)
 	}
-	if resp.Code != 0 {
-		return rejectedReceipt(req.AssetID, resp.Msg), nil
-	}
+	// A rejected batch may still carry Msg="成功". Only report a detail
+	// from the requested asset, and keep a non-zero batch code authoritative.
 	for _, r := range resp.Data {
 		if strconv.FormatInt(r.AssetID, 10) != req.AssetID {
 			continue
 		}
-		if r.Status == 1 {
-			receipt := acceptedReceipt(req.AssetID, strconv.FormatInt(r.CommodityID, 10))
-			receipt.ZeroCD = req.ZeroCD
-			return receipt, nil
+		if resp.Code != 0 || r.Status != 1 {
+			return rejectedReceipt(req.AssetID, listingRejection(resp.Code, r.Remark, resp.Msg)), nil
 		}
-		return rejectedReceipt(req.AssetID, r.Remark), nil
+		receipt := acceptedReceipt(req.AssetID, strconv.FormatInt(r.CommodityID, 10))
+		receipt.ZeroCD = req.ZeroCD
+		return receipt, nil
+	}
+	if resp.Code != 0 {
+		return rejectedReceipt(req.AssetID, listingRejection(resp.Code, "", resp.Msg)), nil
 	}
 	return unknownReceipt(req.AssetID), nil
+}
+
+func listingRejection(code int, remark, msg string) string {
+	reason := "平台拒绝上架，未返回具体原因"
+	for _, detail := range []string{remark, msg} {
+		detail = strings.TrimSpace(detail)
+		if detail != "" && detail != "成功" && !strings.EqualFold(detail, "success") {
+			reason = detail
+			break
+		}
+	}
+	if code != 0 {
+		return fmt.Sprintf("%s（平台错误码 %d）", reason, code)
+	}
+	return reason
 }
 
 // EnableSublet sends one explicitly selected order. The platform chooses the
