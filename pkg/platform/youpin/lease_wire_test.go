@@ -12,6 +12,7 @@ import (
 	"github.com/CsJsss/CS2Ledger/pkg/platform"
 	"github.com/CsJsss/CS2Ledger/pkg/utils/logfx"
 	sdk "github.com/CsJsss/cs2-uuyp-sdk/generated/go"
+	uuyp "github.com/CsJsss/cs2-uuyp-sdk/sdk"
 )
 
 func TestBalanceIgnoresWithdrawalDisplayFlags(t *testing.T) {
@@ -394,27 +395,23 @@ func TestSDKWritesNeverRetry(t *testing.T) {
 
 func TestBalanceAppVersionAndUpdateHint(t *testing.T) {
 	f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("App-Version"); got != uuyp.AppVersion {
+			t.Errorf("%s: App-Version = %q, want %q", r.URL.Path, got, uuyp.AppVersion)
+		}
 		switch r.URL.Path {
 		case "/api/common/ClientInfo/AndroidInfo":
 			writeJSON(w, map[string]any{"Code": 0})
 		case "/api/deviceW2":
 			w.WriteHeader(http.StatusBadRequest)
 		case sdk.OpGetBalance().Path:
-			if got := r.Header.Get("App-Version"); got != "5.36.1" {
-				t.Errorf("balance App-Version = %q", got)
-			}
 			writeJSON(w, map[string]any{"Code": 81234, "Msg": "请更新app至最新版本", "Data": map[string]any{"AppVersion": "5.36.2", "DownloadUrl": "unused"}})
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
 	})
 	c := f.client()
-	original := c.session.Headers().Get("App-Version")
 	balance, err := c.GetBalance(t.Context())
 	if balance != nil || err == nil || !strings.Contains(err.Error(), "81234: 请更新app至最新版本（平台建议版本 5.36.2）") || strings.Contains(err.Error(), "unused") {
 		t.Fatalf("invalid update response: %+v %v", balance, err)
-	}
-	if c.session.Headers().Get("App-Version") != original {
-		t.Fatal("changed session defaults")
 	}
 }

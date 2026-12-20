@@ -419,13 +419,7 @@ func (c *Client) doRequest(ctx context.Context, op sdk.Operation, query map[stri
 		c.SetBaseURL(c.BaseURL)
 		return c.DoRequestNoRetry(ctx, op.Method, op.Path, query, body, c.session.Headers())
 	}
-	headers := c.session.Headers()
-	// The payment endpoint returns 81234 for the pinned SDK's 5.28.3 on some accounts.
-	// Limit this override to that SDK version and the verified balance route.
-	if op == sdk.OpGetBalance() && headers.Get("App-Version") == "5.28.3" {
-		headers.Set("App-Version", "5.36.1")
-	}
-	return c.DoRequest(ctx, op.Method, op.Path, query, body, headers)
+	return c.DoRequest(ctx, op.Method, op.Path, query, body, c.session.Headers())
 }
 
 func (c *Client) call(ctx context.Context, op sdk.Operation, query map[string]string, reqBody any, result any) error {
