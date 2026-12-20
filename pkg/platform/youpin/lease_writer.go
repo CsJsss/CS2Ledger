@@ -544,12 +544,20 @@ func (c *Client) repriceCore(ctx context.Context, req platform.RepriceRequest) (
 		return rejectedReceipt(req.CommodityID, "无法保留售价"), nil
 	}
 
+	days := terms.MaxDays
+	if req.DesiredMaxDays != nil {
+		days = *req.DesiredMaxDays
+		if channel != platform.LeaseChannelZeroCD || terms.MaxDays <= 0 || days <= terms.MaxDays || days < 22 || days > 100 ||
+			req.DesiredLongFen == nil || *req.DesiredLongFen > req.DesiredShortFen {
+			return rejectedReceipt(req.CommodityID, "转租目标租期或长租报价无效"), nil
+		}
+	}
 	item := map[string]any{
 		"CommodityId":    commodityID,
 		"IsCanLease":     terms.IsCanLease,
 		"IsCanSold":      terms.CanSell,
 		"LeaseDeposit":   formatFen(terms.DepositFen),
-		"LeaseMaxDays":   terms.MaxDays,
+		"LeaseMaxDays":   days,
 		"LeaseUnitPrice": json.Number(formatFen(req.DesiredShortFen)),
 	}
 	if req.DesiredLongFen != nil {

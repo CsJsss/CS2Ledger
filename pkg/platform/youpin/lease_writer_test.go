@@ -103,6 +103,33 @@ func zeroCDPrecheckFixture(t *testing.T, extra map[string]any, listingRoute leas
 	return f, &writes
 }
 
+func TestReprice_ZeroCDExtendShortListing(t *testing.T) {
+	row := listingRow("1", "asset-1", "tpl-1", "AK-47", "1.00", "0", "12.34")
+	row["leaseMaxDays"] = 15
+	f, writes := zeroCDPrecheckFixture(t, map[string]any{"zeroCDRentConfigMap": map[string]any{"1": zeroCDRow()}},
+		leaseRoute{path: zeroListPath, handler: func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 0, "data": map[string]any{"commodityInfoList": []any{row}}})
+		}}, func(w http.ResponseWriter, r *http.Request) {
+			item := readBody(r)["Commoditys"].([]any)[0].(map[string]any)
+			if item["LeaseMaxDays"] != float64(30) || item["LongLeaseUnitPrice"] != 0.8 || item["LeaseDeposit"] != "12.34" {
+				t.Errorf("wrong terms: %+v", item)
+			}
+			checkInlineZeroCD(t, item, "90")
+			writeJSON(w, map[string]any{"Code": 0, "Data": map[string]any{"Commoditys": []any{map[string]any{"CommodityId": 1, "IsSuccess": 1}}}})
+		})
+	days, long := int64(30), int64(80)
+	req := platform.RepriceRequest{CommodityID: "1", Channel: platform.LeaseChannelZeroCD, ZeroCD: &platform.ListZeroCDConfig{PricingMinPercent: 95}, DesiredShortFen: 100, DesiredLongFen: &long, DesiredMaxDays: &days, Preserve: platform.RepriceTerms{CurrentShortFen: 100, DepositFen: 1234, MaxDays: 15}}
+	receipt, err := f.client().Reprice(context.Background(), req)
+	if err != nil || receipt.Status != platform.ReceiptAccepted || *writes != 1 {
+		t.Fatalf("%+v %v writes=%d", receipt, err, *writes)
+	}
+	req.Preserve.MaxDays = 8
+	receipt, err = f.client().Reprice(context.Background(), req)
+	if err != nil || receipt.Status != platform.ReceiptRejected || *writes != 1 {
+		t.Fatalf("stale terms: %+v %v writes=%d", receipt, err, *writes)
+	}
+}
+
 func TestReprice_ZeroCDAllowed(t *testing.T) {
 	f, writes := zeroCDPrecheckFixture(t, map[string]any{
 		"zeroCDRentConfigMap": map[string]any{"1": zeroCDRow()},

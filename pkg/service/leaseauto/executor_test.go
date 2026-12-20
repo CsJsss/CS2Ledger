@@ -1054,3 +1054,35 @@ func TestExecute_ActionRecordsItemName(t *testing.T) {
 		t.Fatalf("expected item name on action, got %+v", got)
 	}
 }
+
+func TestRepriceExtendSubletWaitsForDays(t *testing.T) {
+	e := newExecEnv(t)
+	p := managedPolicy(e.acc)
+	p.LongEnabled, p.MaxDays = true, 30
+	if err := e.orm.CreateLeasePolicy(p); err != nil {
+		t.Fatal(err)
+	}
+	entry := repriceEntry("c-1")
+	entry.MaxDays, entry.desiredMaxDays, entry.SuggestedLongFen = int64p(15), int64p(30), int64p(90)
+	e.writer.receipt = platform.Receipt{Status: platform.ReceiptAccepted, Items: []platform.ItemResult{{ResourceKey: "c-1", Status: platform.ReceiptAccepted}}}
+	before := platform.LiveState{Found: true, SourceComplete: true, ShortDailyRent: 106, MaxDays: 15, Channel: platform.LeaseChannelZeroCD}
+	partial := before
+	partial.ShortDailyRent, partial.LongDailyRent = 100, int64p(90)
+	e.reader.states = []platform.LiveState{before, partial}
+	actions, err := e.exec.Execute(context.Background(), e.acc.ID, "run", []PlanEntry{entry}, []model.LeasePolicy{*p}, 5)
+	if err != nil || len(actions) != 1 || actions[0].Status != "unknown" || actions[0].Reason != "平台租期尚未生效" {
+		t.Fatalf("partial: %+v %v", actions, err)
+	}
+	req := e.writer.lastReq
+	if req.Preserve.MaxDays != 15 || req.DesiredMaxDays == nil || *req.DesiredMaxDays != 30 {
+		t.Fatalf("request: %+v", req)
+	}
+	e.reader.state = partial
+	e.reader.state.MaxDays = 30
+	if err := e.exec.ReconcilePending(context.Background(), e.acc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingActions(t, e.orm, e.acc.ID); got[0].Status != "confirmed" || e.writer.calls != 1 {
+		t.Fatalf("recovery: %+v", got)
+	}
+}

@@ -843,8 +843,8 @@ func previewActions(accountID uint, revision int64, entries []PlanEntry) []model
 			actions = append(actions, model.LeaseAction{
 				ActionID: uuid.NewString(), RunID: runID, AccountID: accountID, ItemName: e.ItemName, AssetID: e.AssetID,
 				ResourceKey: e.ExternalID, Operation: e.Action, Status: "preview", PolicyRevision: revision,
-				BeforeJSON:  mustJSON(map[string]any{"short": e.CurrentShortFen, "long": e.CurrentLongFen}),
-				DesiredJSON: mustJSON(map[string]any{"zeroCD": e.EnableZeroCD, "short": e.SuggestedShortFen, "long": e.SuggestedLongFen, "deposit": e.DepositFen, "reference": e.ReferenceFen, "floor": e.RentFloorFen}),
+				BeforeJSON:  mustJSON(map[string]any{"short": e.CurrentShortFen, "long": e.CurrentLongFen, "maxDays": e.MaxDays}),
+				DesiredJSON: mustJSON(map[string]any{"zeroCD": e.EnableZeroCD, "short": e.SuggestedShortFen, "long": e.SuggestedLongFen, "maxDays": e.desiredMaxDays, "deposit": e.DepositFen, "reference": e.ReferenceFen, "floor": e.RentFloorFen}),
 			})
 		}
 	}

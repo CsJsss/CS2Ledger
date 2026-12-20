@@ -72,7 +72,9 @@ function rentText(raw: string) {
     const short =
       'short' in parsed && typeof parsed.short === 'number' ? formatCNY(parsed.short) : '—';
     const long = 'long' in parsed && typeof parsed.long === 'number' ? formatCNY(parsed.long) : '—';
-    return short + ' / ' + long;
+    const days =
+      'maxDays' in parsed && typeof parsed.maxDays === 'number' ? ` · ${parsed.maxDays} 天` : '';
+    return short + ' / ' + long + days;
   } catch {
     return '—';
   }

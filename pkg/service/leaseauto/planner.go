@@ -134,6 +134,7 @@ type PlanEntry struct {
 	ExpiresAt         int64
 	DepositFen        *int64
 	MaxDays           *int64
+	desiredMaxDays    *int64 // 仅转租延长租期，MaxDays 保留原值供预检
 	CanSell           bool
 	CompensationType  *int64
 	Category          string
@@ -446,7 +447,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 				e.MarketLowShortFen, e.MarketLowLongFen = sug.LowShort, sug.LowLong
 				e.QuotedAt = sug.FetchedAt
 				if e.Reason == "" {
-					e.Action, e.Reason = p.decideListingReprice(&e, l, prevT, sug, itemCfg, now)
+					e.Action, e.Reason = p.decideListingReprice(&e, l, prevT, sug, itemCfg, now, acc.MaxDays)
 					if e.skipFamily {
 						skippedConfigs[i] = itemCfg
 					}
@@ -502,7 +503,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 			c := skippedConfigs[i]
 			c.SkipDeltaFen, c.SkipDeltaBP = 1, 0
 			sug := suggestion{Short: *e.SuggestedShortFen, Long: e.SuggestedLongFen}
-			e.Action, e.Reason = p.decideListingReprice(e, l, prevByKey[targetKey("listing", l.CommodityID)], sug, c, now)
+			e.Action, e.Reason = p.decideListingReprice(e, l, prevByKey[targetKey("listing", l.CommodityID)], sug, c, now, acc.MaxDays)
 			if e.Action == "reprice" && e.Reason == "" {
 				e.Reason = "组内价格对齐"
 			}
@@ -877,7 +878,7 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 // fields (executor uses them as desired), re-validating long ≤ short
 // afterwards. Capped-downcut reasons ride along on the reprice action.
 func (p *Planner) decideListingReprice(e *PlanEntry, l platform.LeaseListing, prevT *model.LeaseTarget,
-	sug suggestion, cfg PricingConfig, now int64) (string, string) {
+	sug suggestion, cfg PricingConfig, now, maxDays int64) (string, string) {
 	var lastChange int64
 	if prevT != nil {
 		lastChange = prevT.LastPriceChangeAt
@@ -886,8 +887,18 @@ func (p *Planner) decideListingReprice(e *PlanEntry, l platform.LeaseListing, pr
 	longDec, longReason := RepriceSkip, ""
 	var longDesired *int64
 	desiredShort, desiredLong := l.ShortDailyRent, (*int64)(nil)
+	extend := cfg.LongEnabled && l.Channel == platform.LeaseChannelZeroCD &&
+		l.MaxDays > 0 && l.MaxDays < maxDays && maxDays >= 22 && maxDays <= 100
+	if extend && lastChange > 0 && now-lastChange < cfg.CooldownMs {
+		return "none", "调价冷却中"
+	}
 	if cfg.LongEnabled {
-		if l.LongDailyRent == nil {
+		if extend && l.LongDailyRent == nil {
+			if sug.Long == nil {
+				return "manual_review", "延长转租租期缺少长租报价"
+			}
+			desiredLong = int64p(*sug.Long)
+		} else if l.LongDailyRent == nil {
 			if cfg.LongLeaseDays > 0 && l.MaxDays > 0 && l.MaxDays < cfg.LongLeaseDays {
 				// 挂单最长租期短于策略的长租天数：该挂单不支持长租，只调短租
 				longDec = RepriceSkip
@@ -918,7 +929,7 @@ func (p *Planner) decideListingReprice(e *PlanEntry, l platform.LeaseListing, pr
 			reason += "；" + longReason
 		}
 		return "manual_review", reason
-	case shortDec == RepriceSkip && (longDec == RepriceSkip || !cfg.LongEnabled):
+	case !extend && shortDec == RepriceSkip && (longDec == RepriceSkip || !cfg.LongEnabled):
 		reason := shortReason
 		if reason == "" {
 			reason = longReason
@@ -936,11 +947,15 @@ func (p *Planner) decideListingReprice(e *PlanEntry, l platform.LeaseListing, pr
 	}
 	e.SuggestedShortFen = &desiredShort
 	e.SuggestedLongFen = desiredLong
+	var parts []string
+	if extend {
+		e.desiredMaxDays = int64p(maxDays)
+		parts = append(parts, fmt.Sprintf("转租最长租期 %d → %d 天", l.MaxDays, maxDays))
+	}
 	// 封顶降价的原因随 reprice 展示（其余 Apply 无原因）
 	if shortDec == RepriceApply && longDec == RepriceApply && shortReason != "" && shortReason == longReason {
-		return "reprice", "短租和长租" + shortReason
+		return "reprice", strings.Join(append(parts, "短租和长租"+shortReason), "；")
 	}
-	var parts []string
 	if shortDec == RepriceApply && shortReason != "" {
 		parts = append(parts, "短租"+shortReason)
 	}

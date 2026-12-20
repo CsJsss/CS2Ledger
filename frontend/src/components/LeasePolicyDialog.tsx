@@ -627,7 +627,7 @@ export default function LeasePolicyDialog({
               label="长租报价天数（平台有效范围 22–100）"
               value={longLeaseDays}
               onChange={(e) => setLongLeaseDays(e.target.value)}
-              helperText="用于按租期筛选同类长租报价，默认 60 天"
+              helperText="仅用于筛选市场报价。实际租期由下方「最长天数」决定。"
             />
           )}
         </Box>
@@ -648,6 +648,7 @@ export default function LeasePolicyDialog({
             fullWidth
             size="small"
             label="最长天数"
+            helperText="启用长租报价并授权转租调价后，设为 22–100 天可延长较短的转租挂单，不缩短已有租期。"
             value={maxDays}
             onChange={(e) => setMaxDays(e.target.value)}
           />

@@ -158,7 +158,7 @@ func (e *Executor) executeReprice(ctx context.Context, acc *model.Account, reade
 	if desiredLong == nil {
 		desiredLong = entry.CurrentLongFen
 	}
-	desiredJSON := mustJSON(map[string]any{"zeroCD": entry.EnableZeroCD, "short": entry.SuggestedShortFen, "long": desiredLong})
+	desiredJSON := mustJSON(map[string]any{"zeroCD": entry.EnableZeroCD, "short": entry.SuggestedShortFen, "long": desiredLong, "maxDays": entry.desiredMaxDays})
 
 	// 1. Claim：pending 插入，部分唯一索引拦截重复在途操作
 	action := &model.LeaseAction{
@@ -207,6 +207,7 @@ func (e *Executor) executeReprice(ctx context.Context, acc *model.Account, reade
 		CommodityID:     entry.ExternalID,
 		DesiredShortFen: *entry.SuggestedShortFen,
 		DesiredLongFen:  entry.SuggestedLongFen,
+		DesiredMaxDays:  entry.desiredMaxDays,
 		Preserve:        preserve,
 	})
 	// 4. accepted → 立即回查确认（不计入退避次数）
@@ -643,11 +644,15 @@ func (e *Executor) reconcileReprice(ctx context.Context, reader platform.LeaseRe
 		a.Reason = "回查未找到商品"
 		return a
 	}
+	if desired.MaxDays == nil {
+		desired.MaxDays = before.MaxDays
+	}
+	atTarget := termsMatch(state, before.Deposit, desired.MaxDays, before.CanSell)
 	switch {
-	case !termsMatch(state, before.Deposit, before.MaxDays, before.CanSell):
+	case !atTarget && !termsMatch(state, before.Deposit, before.MaxDays, before.CanSell):
 		a.Status, a.Reason = "rejected", manualOverrideReason
 		return a
-	case desired.Short != nil && state.ShortDailyRent == *desired.Short && platform.SameOptionalInt64(state.LongDailyRent, desired.Long):
+	case atTarget && desired.Short != nil && state.ShortDailyRent == *desired.Short && platform.SameOptionalInt64(state.LongDailyRent, desired.Long):
 		if desired.ZeroCD && !verifyZeroCD(ctx, reader, state, desired.ZeroCDPricingType, desired.ZeroCDMinCoefficient) {
 			a.Status, a.Reason = "unknown", "0CD 开关或定价系数尚未确认"
 			return a
@@ -659,6 +664,9 @@ func (e *Executor) reconcileReprice(ctx context.Context, reader platform.LeaseRe
 	case before.Short != nil && desired.Short != nil && (state.ShortDailyRent == *before.Short || state.ShortDailyRent == *desired.Short) && (platform.SameOptionalInt64(state.LongDailyRent, before.Long) || platform.SameOptionalInt64(state.LongDailyRent, desired.Long)):
 		a.Status = "unknown"
 		a.Reason = "平台价格尚未生效"
+		if !atTarget {
+			a.Reason = "平台租期尚未生效"
+		}
 		return a
 	default:
 		// 人工改价：标记拒绝；暂停由调用方以 PauseLeaseTarget 施加（保留
@@ -845,6 +853,9 @@ func (e *Executor) authorized(a *model.LeaseAction, entry PlanEntry) (bool, erro
 	case "reprice":
 		normalOK := entry.Channel == platform.LeaseChannelNormal && (p.AuthRepriceNormal || (entry.Expiring && p.AuthRepriceSublet))
 		subletOK := entry.Channel == platform.LeaseChannelZeroCD && p.AuthRepriceSublet
+		if entry.desiredMaxDays != nil && (!subletOK || !p.LongEnabled || p.MaxDays != *entry.desiredMaxDays) {
+			return false, nil
+		}
 		if !normalOK && !subletOK {
 			return false, nil
 		}
