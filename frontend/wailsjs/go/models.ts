@@ -399,6 +399,7 @@ export namespace leaseauto {
 	    CollectedAt: number;
 	    Orders: LeaseActiveOrder[];
 	    PendingExcluded: number;
+	    PlatformSummary?: platform.LeaseOrderSummary;
 
 	    static createFrom(source: any = {}) {
 	        return new LeaseActiveAnalysis(source);
@@ -410,6 +411,7 @@ export namespace leaseauto {
 	        this.CollectedAt = source["CollectedAt"];
 	        this.Orders = this.convertValues(source["Orders"], LeaseActiveOrder);
 	        this.PendingExcluded = source["PendingExcluded"];
+	        this.PlatformSummary = this.convertValues(source["PlatformSummary"], platform.LeaseOrderSummary);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1773,6 +1775,22 @@ export namespace platform {
 	        this.MaxFen = source["MaxFen"];
 	        this.StepFen = source["StepFen"];
 	        this.OriginFen = source["OriginFen"];
+	    }
+	}
+	export class LeaseOrderSummary {
+	    Orders: number;
+	    RentFen: number;
+	    ValueFen: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LeaseOrderSummary(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Orders = source["Orders"];
+	        this.RentFen = source["RentFen"];
+	        this.ValueFen = source["ValueFen"];
 	    }
 	}
 	export class PriceInfo {

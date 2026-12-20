@@ -101,7 +101,7 @@ export function useLeaseTrend(accountId: number) {
 
 type ActiveAnalysisData = Awaited<ReturnType<typeof GetLeaseActiveAnalysis>>;
 
-const ACTIVE_ANALYSIS_CACHE_PREFIX = 'cs2-ledger-lease-active-analysis:v2:';
+const ACTIVE_ANALYSIS_CACHE_PREFIX = 'cs2-ledger-lease-active-analysis:v7:';
 
 interface CachedActiveAnalysis {
   data: ActiveAnalysisData;

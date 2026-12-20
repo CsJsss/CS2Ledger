@@ -54,3 +54,24 @@ it('renders current active lease summary and rankings', () => {
   expect(html).toContain('已开启');
   expect(html).toContain('未开启');
 });
+
+it('labels platform totals separately from active rent when item prices are missing', () => {
+  const client = new QueryClient();
+  client.setQueryData(['leaseActiveAnalysis', 7], {
+    AccountID: 7,
+    CollectedAt: 1700000000000,
+    PendingExcluded: 1,
+    Orders: [{ OrderID: '1', ItemName: 'AK-47', DailyRentFen: 120, ReferenceFen: 0 }],
+    PlatformSummary: { Orders: 2, RentFen: 200, ValueFen: 100000 },
+  });
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <LeaseActiveAnalysis accountId={7} />
+    </QueryClientProvider>,
+  );
+  expect(html).toContain('平台汇总 2 件');
+  expect(html).toContain('平台汇总估算年化');
+  expect(html).toContain('1.20/天');
+  expect(html).toContain('2.000‰');
+  expect(html).toContain('2.00/天');
+});

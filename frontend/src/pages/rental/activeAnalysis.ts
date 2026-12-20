@@ -72,6 +72,24 @@ export function summarizeActiveOrders(orders: readonly ActiveOrderLike[]): Activ
   return summary;
 }
 
+export function activeValuation(
+  summary: ActiveSummary,
+  platform?: { Orders: number; RentFen: number; ValueFen: number } | null,
+) {
+  if (summary.valueCount === 0 && platform && platform.Orders > 0 && platform.ValueFen > 0) {
+    return {
+      platform,
+      valueFen: platform.ValueFen,
+      permille: (platform.RentFen / platform.ValueFen) * 1000,
+    };
+  }
+  return {
+    platform: null,
+    valueFen: summary.totalValueFen,
+    permille: summary.permille,
+  };
+}
+
 export function clampRefreshHours(value: number): number {
   if (!Number.isFinite(value) || value < 1) return 1;
   return Math.round(value);

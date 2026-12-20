@@ -27,6 +27,7 @@ import { useUIStore } from '../../store/uiStore';
 import {
   type ActiveCategoryRow,
   type MergedActiveOrder,
+  activeValuation,
   clampRefreshHours,
   groupActiveOrdersByCategory,
   leaseCategoryLabel,
@@ -288,7 +289,8 @@ export default function LeaseActiveAnalysis({ accountId }: { accountId: number }
 
   const pendingNote =
     data && data.PendingExcluded > 0 ? `另有待发货/转交中 ${data.PendingExcluded} 件未计入。` : '';
-  const annualized = estimateAnnualizedPct(summary.permille, serviceFeePct, subletRatePct);
+  const { platform, valueFen, permille } = activeValuation(summary, data?.PlatformSummary);
+  const annualized = estimateAnnualizedPct(permille, serviceFeePct, subletRatePct);
   const cards = [
     {
       label: '在租件数',
@@ -304,14 +306,19 @@ export default function LeaseActiveAnalysis({ accountId }: { accountId: number }
       hint: `${summary.rentCount}/${summary.count} 件有日租金`,
     },
     {
-      label: '参考价值合计',
-      value: summary.valueCount > 0 ? formatCNY(summary.totalValueFen) : '—',
-      hint: `${summary.valueCount}/${summary.count} 件有参考价`,
+      label: platform ? '平台参考价值合计' : '参考价值合计',
+      value: valueFen > 0 ? formatCNY(valueFen) : '—',
+      hint: platform
+        ? `平台汇总 ${platform.Orders} 件 · 缺少单件参考价`
+        : `${summary.valueCount}/${summary.count} 件有参考价`,
     },
     {
-      label: '估算年化',
+      label: platform ? '平台汇总估算年化' : '估算年化',
       value: annualized == null ? '—' : formatAnnualizedPct(annualized),
-      hint: `日租售比 ${summary.permille == null ? '—' : formatPermille(summary.permille)} · ${summary.matchedCount}/${summary.count} 件匹配`,
+      hint:
+        platform && permille != null
+          ? `日租售比 ${formatPermille(permille)} · ${formatCNY(platform.RentFen)}/天`
+          : `日租售比 ${permille == null ? '—' : formatPermille(permille)} · ${summary.matchedCount}/${summary.count} 件匹配`,
     },
   ];
 
@@ -377,8 +384,10 @@ export default function LeaseActiveAnalysis({ accountId }: { accountId: number }
           <>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
               快照时间：{msOrDash(data.CollectedAt)} ·
-              基于当前出租订单的日租金测算，不是历史已实现收益；待发货/转交中订单不计入。
-              参考价缺失时按模板匹配本地行情售价。
+              基于当前出租订单的日租金测算，不是历史已实现收益；在租件数和日租金不含待发货及转交中订单。
+              {platform
+                ? '参考价值和年化采用本次查询的平台汇总，可能包含待发货或转交中订单。'
+                : '订单缺少参考价时，优先使用最近 24 小时从悠悠记录的同款参考价，其次使用 CSQAQ 自动更新的悠悠售价。运行租赁预览可更新库存和挂单参考价。'}
             </Typography>
             <Box
               sx={{

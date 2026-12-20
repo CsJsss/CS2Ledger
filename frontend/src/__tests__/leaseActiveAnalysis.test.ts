@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  activeValuation,
   clampRefreshHours,
   groupActiveOrdersByCategory,
   leaseCategoryLabel,
@@ -95,4 +96,20 @@ test('merges same item names and averages rent/value metrics', () => {
   expect(knife.ExpiresAt).toBe(300);
   expect(merged[0].averageRentFen).toBe(300);
   expect(merged[0].averageReferenceFen).toBeNull();
+});
+
+test('uses the same platform scope for both rent and value only when all references are missing', () => {
+  const platform = { Orders: 362, RentFen: 58897, ValueFen: 62059108 };
+  const missing = summarizeActiveOrders([orders[1]]);
+  const result = activeValuation(missing, platform);
+  expect(result.valueFen).toBe(62059108);
+  expect(result.permille).toBeCloseTo(0.949, 3);
+  expect(activeValuation(missing, { ...platform, ValueFen: 0 }).permille).toBeNull();
+  expect(activeValuation(missing, null).permille).toBeNull();
+  const partial = summarizeActiveOrders(orders);
+  expect(activeValuation(partial, platform)).toEqual({
+    platform: null,
+    valueFen: partial.totalValueFen,
+    permille: partial.permille,
+  });
 });
