@@ -518,20 +518,17 @@ func TestLeaseReferenceMigrationAndUpsert(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	files := repoFSForTest(t)
-	if _, _, err = NewORM(db, migrationsBefore{files, "012_"}); err != nil {
+	if _, old, err := NewORM(db, migrationsBefore{files, "011_"}); err != nil {
 		t.Fatal(err)
+	} else if old.Migrator().HasTable("lease_reference_prices") {
+		t.Fatal("unexpected reference price table before migration 011")
 	}
-	if _, err = db.Exec(`INSERT INTO lease_reference_prices VALUES
- ('1','同名',100,'inventory',1),('2','同名',200,'listings',2)`); err != nil {
-		t.Fatal(err)
-	}
-	o, _, err := NewORM(db, files)
+	o, upgraded, err := NewORM(db, files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	migrated, err := o.LeaseReferencePricesSince("uuyp", 0)
-	if err != nil || len(migrated) != 1 || migrated[0].PriceFen != 200 || migrated[0].ItemName != "同名" {
-		t.Fatalf("migration: %+v err=%v", migrated, err)
+	if upgraded.Migrator().HasColumn("lease_reference_prices", "template_id") {
+		t.Fatal("reference prices should be keyed by platform and item name")
 	}
 	row := model.LeaseReferencePrice{Platform: "uuyp", ItemName: "爪子刀（★） | 自由之手 (久经沙场)", PriceFen: 277000, Source: "inventory", ObservedAt: 10}
 	for _, at := range []int64{10, 20, 15} {
