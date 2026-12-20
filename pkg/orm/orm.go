@@ -58,6 +58,7 @@ func NewTestORM() (ORMInterface, *GormDB, error) {
 		&model.Account{},
 		&model.TradeRecord{},
 		&model.InventoryItem{},
+		&model.InventoryProfit{}, &model.InventoryProfitSnapshot{},
 		&model.RentalRecord{},
 		&model.PnlDaily{},
 		&model.BillRecord{},

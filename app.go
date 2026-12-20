@@ -144,6 +144,10 @@ func (a *App) GetDailyBuys(accountID uint, page, pageSize int) (*inventory.Daily
 	return a.svc.Inventory().ListDailyBuys(accountID, page, pageSize)
 }
 
+func (a *App) GetInventoryProfits(accountID uint) (*model.InventoryProfitReport, error) {
+	return a.svc.Inventory().GetInventoryProfits(accountID)
+}
+
 func (a *App) GetCompletedTrades(accountID uint, page, pageSize int, sortBy, sortDir string) (*trade.PaginatedGroups, error) {
 	return a.svc.Trade().ListCompletedTradeGroups(accountID, page, pageSize, sortBy, sortDir)
 }

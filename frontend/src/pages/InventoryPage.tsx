@@ -1,3 +1,4 @@
+import InventoryProfits from './InventoryProfits';
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { type ColumnDef } from '@tanstack/react-table';
@@ -734,7 +735,7 @@ export default function InventoryPage() {
     return result;
   }, [groups, globalFilter]);
 
-  const [tab, setTab] = useState<'list' | 'dailyBuy'>('list');
+  const [tab, setTab] = useState<'list' | 'profits' | 'dailyBuy'>('list');
 
   const [expandedNames, setExpandedNames] = useState<Set<string>>(new Set());
 
@@ -757,38 +758,48 @@ export default function InventoryPage() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
         <Typography variant="h4">持仓</Typography>
-        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-          <FormControl size="small" sx={{ minWidth: 120 }}>
-            <Select
-              value={typeFilter}
-              onChange={(e) => {
-                setTypeFilter(e.target.value);
-                setPage(0);
-              }}
-              displayEmpty
-              sx={{ bgcolor: 'background.paper' }}
-            >
-              <MenuItem value="">全部类型</MenuItem>
-              {typeFilterOptions.map((t) => (
-                <MenuItem key={t} value={t}>
-                  {t}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <PageSearchBar
-            value={globalFilter}
-            onChange={setGlobalFilter}
-            placeholder="搜索物品名称..."
-          />
-        </Box>
+        {tab !== 'profits' && (
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+            <FormControl size="small" sx={{ minWidth: 120 }}>
+              <Select
+                value={typeFilter}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value);
+                  setPage(0);
+                }}
+                displayEmpty
+                sx={{ bgcolor: 'background.paper' }}
+              >
+                <MenuItem value="">全部类型</MenuItem>
+                {typeFilterOptions.map((t) => (
+                  <MenuItem key={t} value={t}>
+                    {t}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <PageSearchBar
+              value={globalFilter}
+              onChange={setGlobalFilter}
+              placeholder="搜索物品名称..."
+            />
+          </Box>
+        )}
       </Box>
 
-      <Tabs value={tab} onChange={(_, v) => setTab(v as 'list' | 'dailyBuy')} sx={{ mb: 1 }}>
+      <Tabs
+        value={tab}
+        onChange={(_, v) => setTab(v as 'list' | 'profits' | 'dailyBuy')}
+        sx={{ mb: 1 }}
+      >
         <Tab label="持仓列表" value="list" />
+        <Tab label="持仓收益" value="profits" />
         <Tab label="每日买入" value="dailyBuy" />
       </Tabs>
 
+      {tab === 'profits' && (
+        <InventoryProfits key={selectedAccountId} accountId={selectedAccountId} />
+      )}
       {tab === 'dailyBuy' && <DailyBuysContent accountId={selectedAccountId} />}
 
       {tab === 'list' && !selectedAccountId && groups.length === 0 && !isLoading && (

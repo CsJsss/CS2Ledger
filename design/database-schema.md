@@ -36,6 +36,10 @@ name 上有唯一索引。
 
 辅助索引：account+时间（列表查询）、asset_id（FIFO 匹配）、account+type（买入/卖出筛选）、matched_buy_trade_id（已匹配查询）。
 
+### `inventory_profits` 与 `inventory_profit_snapshots` — 平台持仓收益
+
+迁移 `012_inventory_profits.sql` 新增两张表。每次完整同步后，在一个事务内按账号替换明细并写入当天的账号汇总。明细主键为账号和平台合并键，快照主键为账号和本地日期。同日重复同步覆盖当天快照。金额以分存储，涨跌幅以基点存储（100 基点为 1%），缺失值为 NULL。同步时间 `synced_at` 为 Unix 毫秒。无同步的日期不补值。
+
 ### `inventory` — 当前库存
 
 追踪用户当前持有的物品。每个物品由 `(account_id, asset_id)` 唯一标识。关键字段：
