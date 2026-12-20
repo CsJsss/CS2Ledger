@@ -113,3 +113,10 @@ test('uses the same platform scope for both rent and value only when all referen
     permille: partial.permille,
   });
 });
+
+test('averages known rental days only when merging the same item', () => {
+  const item = { ItemName: 'AK-47', Category: 'rifle', ReferenceFen: 0 };
+  const [row] = mergeSameItemOrders([7, 8, 0].map((LeaseDays) => ({ ...item, LeaseDays })));
+  expect(row.averageLeaseDays).toBe(7.5);
+  expect(mergeSameItemOrders([item])[0].averageLeaseDays).toBeNull();
+});

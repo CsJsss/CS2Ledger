@@ -18,6 +18,7 @@ it('renders current active lease summary and rankings', () => {
         Category: 'rifle',
         OrderStatus: '租赁中',
         SubletEnabled: true,
+        LeaseDays: 8,
         DailyRentFen: 120,
         ReferenceFen: 12000,
         ExpiresAt: 1700003600000,
@@ -49,6 +50,8 @@ it('renders current active lease summary and rankings', () => {
   expect(html).toContain('AK-47 | Redline');
   expect(html).toContain('日租售比');
   expect(html).toContain('订单状态');
+  expect(html).toContain('出租天数');
+  expect(html).toContain('8 天');
   expect(html).toContain('租赁中');
   expect(html).toContain('白玩中');
   expect(html).toContain('已开启');

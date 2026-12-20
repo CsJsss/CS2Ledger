@@ -956,7 +956,7 @@ func TestOrderDailyRentAndSubletDelivery(t *testing.T) {
 	}}))
 	rows, summary, ok, err := f.client().fetchLeasedOut(t.Context())
 	if err != nil || !ok || summary != nil || len(rows) != 4 ||
-		rows[0].DailyRentFen == nil || *rows[0].DailyRentFen != 31 || rows[0].MarketHashName != "AWP | Redline (Minimal Wear)" || rows[0].ExpiresAt != 1798332998000 || rows[0].ReferencePrice != 0 ||
+		rows[0].DailyRentFen == nil || *rows[0].DailyRentFen != 31 || rows[0].LeaseDays != 8 || rows[0].MarketHashName != "AWP | Redline (Minimal Wear)" || rows[0].ExpiresAt != 1798332998000 || rows[0].ReferencePrice != 0 ||
 		rows[0].OrderStatus != "租赁中" || rows[1].OrderStatus != "待对方确认报价，转租饰品" ||
 		rows[2].OrderStatus != "归还中" || rows[3].OrderStatus != "转交中" ||
 		rows[0].SubletPendingDelivery || !rows[1].SubletPendingDelivery || rows[2].SubletPendingDelivery || !rows[3].SubletPendingDelivery {

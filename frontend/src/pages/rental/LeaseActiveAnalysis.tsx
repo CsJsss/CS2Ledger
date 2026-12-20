@@ -144,6 +144,13 @@ export default function LeaseActiveAnalysis({ accountId }: { accountId: number }
           formatShare(rentSharePct(row.original.DailyRentFen, summary.totalRentFen)),
       },
       {
+        id: 'leaseDays',
+        header: '出租天数',
+        meta: { align: 'right' },
+        accessorFn: (o) => o.LeaseDays,
+        cell: ({ row }) => (row.original.LeaseDays > 0 ? `${row.original.LeaseDays} 天` : '—'),
+      },
+      {
         id: 'expires',
         header: '到期时间',
         accessorFn: (o) => o.ExpiresAt,
@@ -220,6 +227,16 @@ export default function LeaseActiveAnalysis({ accountId }: { accountId: number }
         accessorFn: (o) => rentSharePct(o.totalRentFen, summary.totalRentFen) ?? -1,
         cell: ({ row }) =>
           formatShare(rentSharePct(row.original.totalRentFen, summary.totalRentFen)),
+      },
+      {
+        id: 'leaseDays',
+        header: '平均出租天数',
+        meta: { align: 'right' },
+        accessorFn: (o) => o.averageLeaseDays ?? 0,
+        cell: ({ row }) =>
+          row.original.averageLeaseDays == null
+            ? '—'
+            : `${row.original.averageLeaseDays.toFixed(1)} 天`,
       },
       {
         id: 'expires',
@@ -450,8 +467,8 @@ export default function LeaseActiveAnalysis({ accountId }: { accountId: number }
             </Box>
             {mergeSameItem && (
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-                同名饰品合并为一行：件数和总租金（组内日租金合计）取合计值，平均日租金和平均参考价值取平均值；日租售比按匹配订单的日租金合计
-                ÷ 参考价值合计计算，日租金占比按合计日租金计算；最早到期取该组最早的到期时间。
+                同名饰品合并为一行，件数和日租金分别求和。平均日租金、平均参考价值和平均出租天数分别按已知值计算。日租售比按匹配订单的日租金合计
+                ÷ 参考价值合计计算，日租金占比按合计日租金计算。最早到期取该组最早的到期时间。
               </Typography>
             )}
             {mergeSameItem ? (
