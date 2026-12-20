@@ -393,7 +393,7 @@ func TestSDKWritesNeverRetry(t *testing.T) {
 	}
 }
 
-func TestBalanceAppVersionAndUpdateHint(t *testing.T) {
+func TestBalanceUsesSDKVersionAndReportsAPIError(t *testing.T) {
 	f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("App-Version"); got != uuyp.AppVersion {
 			t.Errorf("%s: App-Version = %q, want %q", r.URL.Path, got, uuyp.AppVersion)
@@ -404,14 +404,14 @@ func TestBalanceAppVersionAndUpdateHint(t *testing.T) {
 		case "/api/deviceW2":
 			w.WriteHeader(http.StatusBadRequest)
 		case sdk.OpGetBalance().Path:
-			writeJSON(w, map[string]any{"Code": 81234, "Msg": "请更新app至最新版本", "Data": map[string]any{"AppVersion": "5.36.2", "DownloadUrl": "unused"}})
+			writeJSON(w, map[string]any{"Code": 81234, "Msg": "请更新app至最新版本"})
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
 	})
 	c := f.client()
 	balance, err := c.GetBalance(t.Context())
-	if balance != nil || err == nil || !strings.Contains(err.Error(), "81234: 请更新app至最新版本（平台建议版本 5.36.2）") || strings.Contains(err.Error(), "unused") {
-		t.Fatalf("invalid update response: %+v %v", balance, err)
+	if balance != nil || err == nil || !strings.Contains(err.Error(), "code=81234 msg=请更新app至最新版本") {
+		t.Fatalf("unexpected balance response: %+v %v", balance, err)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
@@ -291,31 +290,16 @@ func (c *Client) GetBalance(ctx context.Context) (*platform.Balance, error) {
 		return nil, fmt.Errorf("youpin balance: %w", err)
 	}
 
-	var result youpinBalanceResponse
-	if err := json.Unmarshal(body, &result); err != nil {
+	raw, err := parseYoupin[json.RawMessage](body)
+	if err != nil {
 		return nil, fmt.Errorf("youpin balance: %w", err)
-	}
-	if result.Code != 0 {
-		detail := strings.TrimSpace(result.Msg)
-		if result.Code == 81234 {
-			var update struct {
-				AppVersion string
-			}
-			if json.Unmarshal(result.Data, &update) == nil && update.AppVersion != "" {
-				detail += "（平台建议版本 " + update.AppVersion + "）"
-			}
-		}
-		if detail != "" {
-			return nil, fmt.Errorf("youpin balance: API error code=%d: %s", result.Code, detail)
-		}
-		return nil, fmt.Errorf("youpin balance: API error code=%d", result.Code)
 	}
 
 	var data sdk.Balance
 	// The API returns data as a JSON-stringified object
-	if err := json.Unmarshal(result.Data, &data); err != nil {
+	if err := json.Unmarshal(raw, &data); err != nil {
 		var s string
-		if err2 := json.Unmarshal(result.Data, &s); err2 != nil {
+		if err2 := json.Unmarshal(raw, &s); err2 != nil {
 			return nil, fmt.Errorf("youpin balance: parse data: %w", err)
 		}
 		if err := json.Unmarshal([]byte(s), &data); err != nil {

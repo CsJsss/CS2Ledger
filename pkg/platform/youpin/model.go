@@ -72,12 +72,3 @@ type youpinSellPageData struct {
 	TotalCount  int               `json:"total"`
 	OrderRevert any               `json:"orderRevertInfo"`
 }
-
-// --- Balance ---
-
-type youpinBalanceResponse struct {
-	Code      int             `json:"code"`
-	Msg       string          `json:"msg"`
-	Timestamp int64           `json:"timestamp"`
-	Data      json.RawMessage `json:"data"`
-}
