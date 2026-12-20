@@ -205,6 +205,14 @@ func fenIntValue(v flexNumber) (int64, bool) {
 	return n, true
 }
 
+func parseLeaseDays(desc string) int {
+	days, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(desc), "天")))
+	if err != nil || days < 1 {
+		return 0
+	}
+	return days
+}
+
 // dailyRentFen returns the order's contracted daily rent (leaseAmountDesc,
 // ¥/天). commodityInfo.shortLeasePrice is the item's current short-rent price
 // and can drift from the locked order amount after repricing, so it is only a
@@ -615,6 +623,7 @@ func (c *Client) fetchLeasedOut(ctx context.Context) ([]platform.LeaseOrder, *pl
 		subletPending := it.isSubletPendingDelivery()
 		orders = append(orders, platform.LeaseOrder{
 			MarketHashName: it.CommodityInfo.CommodityHashName,
+			LeaseDays:      parseLeaseDays(it.LeaseDaysDesc),
 			DailyRentFen:   rent, SubletPendingDelivery: subletPending,
 			PendingDelivery: subletPending || status == "待发货" || status == "待卖家发货" || status == "待出租方发货" || status == "等待发货",
 			ReferencePrice:  it.CommodityInfo.referenceFen(),

@@ -20,6 +20,7 @@ type LeaseActiveOrder struct {
 	Category      string
 	OrderStatus   string // 平台订单状态文案，例如 租赁中/白玩中/归还中
 	SubletEnabled *bool  // 0CD 转租开关；nil = platform did not specify
+	LeaseDays     int    // 订单租期（天），0 表示未知
 	DailyRentFen  *int64 // nil = platform did not provide a contracted daily rent
 	ReferenceFen  int64  // 0 = missing, including local market fallback
 	ExpiresAt     int64  // unix ms, 0 = unknown
@@ -101,6 +102,7 @@ func (s *service) GetLeaseActiveAnalysis(ctx context.Context, accountID uint) (*
 			Category:      category,
 			OrderStatus:   o.OrderStatus,
 			SubletEnabled: subletEnabled,
+			LeaseDays:     o.LeaseDays,
 			DailyRentFen:  rent,
 			ReferenceFen:  ref,
 			ExpiresAt:     o.ExpiresAt,

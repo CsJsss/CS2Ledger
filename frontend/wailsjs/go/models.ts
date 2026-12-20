@@ -372,6 +372,7 @@ export namespace leaseauto {
 	    Category: string;
 	    OrderStatus: string;
 	    SubletEnabled?: boolean;
+	    LeaseDays: number;
 	    DailyRentFen?: number;
 	    ReferenceFen: number;
 	    ExpiresAt: number;
@@ -389,6 +390,7 @@ export namespace leaseauto {
 	        this.Category = source["Category"];
 	        this.OrderStatus = source["OrderStatus"];
 	        this.SubletEnabled = source["SubletEnabled"];
+	        this.LeaseDays = source["LeaseDays"];
 	        this.DailyRentFen = source["DailyRentFen"];
 	        this.ReferenceFen = source["ReferenceFen"];
 	        this.ExpiresAt = source["ExpiresAt"];

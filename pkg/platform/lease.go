@@ -76,6 +76,7 @@ type LeaseInventoryItem struct {
 // terminal states are excluded by the adapter.
 type LeaseOrder struct {
 	MarketHashName        string
+	LeaseDays             int // 订单租期（天），0 表示未知
 	DailyRentFen          *int64
 	SubletPendingDelivery bool
 	PendingDelivery       bool

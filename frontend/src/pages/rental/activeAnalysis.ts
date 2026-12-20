@@ -6,6 +6,7 @@ export interface ActiveOrderLike {
 
 export interface ActiveItemLike extends ActiveOrderLike {
   ItemName: string;
+  LeaseDays?: number;
   ExpiresAt?: number;
 }
 
@@ -14,6 +15,7 @@ export interface MergedActiveOrder {
   Category: string;
   count: number;
   rentCount: number;
+  averageLeaseDays: number | null;
   averageRentFen: number | null;
   valueCount: number;
   averageReferenceFen: number | null;
@@ -168,7 +170,13 @@ export function mergeSameItemOrders(orders: readonly ActiveItemLike[]): MergedAc
     .map(([name, items]) => {
       const summary = summarizeActiveOrders(items);
       let expiresAt = 0;
+      let totalDays = 0;
+      let daysCount = 0;
       for (const item of items) {
+        if (item.LeaseDays && item.LeaseDays > 0) {
+          totalDays += item.LeaseDays;
+          daysCount++;
+        }
         const at = item.ExpiresAt ?? 0;
         if (at > 0 && (expiresAt === 0 || at < expiresAt)) expiresAt = at;
       }
@@ -177,6 +185,7 @@ export function mergeSameItemOrders(orders: readonly ActiveItemLike[]): MergedAc
         Category: items[0].Category || 'unknown',
         count: summary.count,
         rentCount: summary.rentCount,
+        averageLeaseDays: daysCount > 0 ? totalDays / daysCount : null,
         averageRentFen: summary.rentCount > 0 ? summary.totalRentFen / summary.rentCount : null,
         valueCount: summary.valueCount,
         averageReferenceFen:
