@@ -100,23 +100,7 @@ func (e *Engine) syncAccount(ctx context.Context, accountID uint, automatic bool
 
 	result.NewTrades = e.persistTrades(accountID, acc.Platform, buys, sells)
 
-	persistedBills := 0
-	for _, b := range billHistory {
-		rec := &model.BillRecord{
-			AccountID: accountID,
-			Platform:  acc.Platform,
-			TypeID:    b.TypeID,
-			TypeName:  b.TypeName,
-			ThisMoney: b.ThisMoney,
-			OrderNo:   b.OrderNo,
-			AddTime:   b.AddTime,
-		}
-		if err := e.orm.CreateBill(rec); err != nil {
-			e.log.Warn("create bill failed", "order_no", b.OrderNo, "err", err)
-			continue
-		}
-		persistedBills++
-	}
+	persistedBills := e.persistBills(accountID, acc.Platform, billHistory)
 	e.log.Debug("bills persisted", "count", persistedBills)
 
 	e.mu.Lock()
@@ -292,6 +276,28 @@ func (e *Engine) persistTrades(accountID uint, source string, buys, sells []plat
 	}
 
 	return count
+}
+
+// persistBills converts platform bill records to models and saves them idempotently.
+func (e *Engine) persistBills(accountID uint, source string, bills []platform.BillRecord) int {
+	persisted := 0
+	for _, b := range bills {
+		rec := &model.BillRecord{
+			AccountID: accountID,
+			Platform:  source,
+			TypeID:    b.TypeID,
+			TypeName:  b.TypeName,
+			ThisMoney: b.ThisMoney,
+			OrderNo:   b.OrderNo,
+			AddTime:   b.AddTime,
+		}
+		if err := e.orm.CreateBill(rec); err != nil {
+			e.log.Warn("create bill failed", "order_no", b.OrderNo, "err", err)
+			continue
+		}
+		persisted++
+	}
+	return persisted
 }
 
 // updateAccountMeta persists balance, trade sync timestamp, and bill sync timestamp.

@@ -2,6 +2,7 @@ package orm
 
 import (
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/CsJsss/CS2Ledger/pkg/model"
 )
@@ -30,7 +31,7 @@ func applyBillFilter(q *gorm.DB, f BillFilter) *gorm.DB {
 }
 
 func (o *ormImpl) CreateBill(r *model.BillRecord) error {
-	return o.db.Create(r).Error
+	return o.db.Clauses(clause.OnConflict{DoNothing: true}).Create(r).Error
 }
 
 func (o *ormImpl) ListBillsByAccount(accountID uint, limit, offset int, f BillFilter) ([]model.BillRecord, error) {

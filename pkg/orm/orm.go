@@ -83,6 +83,13 @@ func NewTestORM() (ORMInterface, *GormDB, error) {
 		return nil, nil, fmt.Errorf("orm: create index: %w", err)
 	}
 
+	if err := gormDB.Exec(
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_bill_unique ON bill_records(account_id, platform, type_id, type_name, this_money, order_no, add_time)",
+	).Error; err != nil {
+		_ = sqlDB.Close()
+		return nil, nil, fmt.Errorf("orm: create bill index: %w", err)
+	}
+
 	if err := gormDB.Exec("CREATE TABLE market_prices (market_hash_name TEXT UNIQUE, youpin_price REAL, updated_at INTEGER NOT NULL)").Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, err

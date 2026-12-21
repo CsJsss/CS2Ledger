@@ -85,7 +85,7 @@ name 上有唯一索引。
 ### 行情与账单
 
 - `market_prices` 保存库存估值使用的市场报价。`goods_prices`、`goods_price_history` 分别保存排行当前快照和历史行情，按商品及变体区分。`user_config` 保存排行配置。
-- `bill_records` 保存平台账单。租金、续租与带符号的服务费之和为净租金。`accounts.bill_last_sync_at` 标记上次同步，未同步和已同步但收入为零须分开显示。
+- `bill_records` 保存平台账单。租金、续租与带符号的服务费之和为净租金。`accounts.bill_last_sync_at` 标记上次同步，未同步和已同步但收入为零须分开显示。账单按账号、平台、类型、金额、订单号和时间唯一（`idx_bill_unique`，见 [013_bill_unique.sql](../migrations/013_bill_unique.sql)），增量同步重叠拉取的记录不会重复写入。
 
 ### 租赁托管
 
