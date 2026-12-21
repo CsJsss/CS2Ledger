@@ -31,7 +31,7 @@ type LeaseInterface interface {
 	// ReconcilePending 回查该账号未决写操作（内部调度专用）。
 	ReconcilePending(ctx context.Context, accountID uint) error
 	// RefreshLeaseState 内部全量状态刷新：不取行情、不写动作。
-	RefreshLeaseState(ctx context.Context, accountID uint) error
+	RefreshLeaseState(ctx context.Context, accountID uint) (*LeasePreview, error)
 	GetLeaseIncome(accountID uint, fromMs, toMs int64) (*LeaseIncome, error)
 	ListLeasePolicies(accountID uint) ([]model.LeasePolicy, error)
 	// RecheckOrders 内部调度专用：仅订单两个来源的轻量复查。
@@ -170,7 +170,7 @@ func (s *service) PreviewLeasePlan(ctx context.Context, accountID uint) (*LeaseP
 	if err != nil {
 		return nil, err
 	}
-	snap, err := reader.Snapshot(ctx)
+	snap, err := previewSnapshot(ctx, reader)
 	if err != nil {
 		return nil, fmt.Errorf("lease snapshot: %w", err)
 	}
@@ -200,7 +200,7 @@ func (s *service) PreviewLeasePlan(ctx context.Context, accountID uint) (*LeaseP
 		Warnings:    warnings,
 		Policies:    policies,
 		Targets:     result.Targets,
-		Entries:     result.Entries,
+		Entries:     previewEntries(result.Entries, snap.OrderTodos),
 		Actions:     actions,
 	}, nil
 }
@@ -240,7 +240,7 @@ func (s *service) runRound(ctx context.Context, accountID uint, simulationOnly b
 	if err != nil {
 		return nil, err
 	}
-	snap, err := reader.Snapshot(ctx)
+	snap, err := previewSnapshot(ctx, reader)
 	if err != nil {
 		return nil, fmt.Errorf("lease snapshot: %w", err)
 	}
@@ -261,7 +261,7 @@ func (s *service) runRound(ctx context.Context, accountID uint, simulationOnly b
 		if err := s.orm.SaveLeaseRound(result.Targets, nil); err != nil {
 			return nil, err
 		}
-		return &LeasePreview{AccountID: accountID, CollectedAt: snap.CollectedAt, Policies: policies, Targets: result.Targets, Entries: result.Entries,
+		return &LeasePreview{AccountID: accountID, CollectedAt: snap.CollectedAt, Policies: policies, Targets: result.Targets, Entries: previewEntries(result.Entries, snap.OrderTodos),
 			Warnings: append(snapshotWarnings(snap), "平台写入契约尚未验证，本轮仅同步状态")}, nil
 	}
 	planner := &Planner{Executing: simulation || accountManaged(policies), Now: snap.CollectedAt, ExpiringWindowMs: model.LeaseExpiringWindowMs}
@@ -310,7 +310,7 @@ func (s *service) runRound(ctx context.Context, accountID uint, simulationOnly b
 		Warnings:    snapshotWarnings(snap),
 		Policies:    policies,
 		Targets:     result.Targets,
-		Entries:     result.Entries,
+		Entries:     previewEntries(result.Entries, snap.OrderTodos),
 		Actions:     actions,
 	}, nil
 }
@@ -329,6 +329,10 @@ func (s *service) SetLeasePaused(accountID uint, resourceKey, reason string, pau
 	found := false
 	for i := range targets {
 		t := &targets[i]
+		// 历史挂单与库存共用资产 ID，恢复库存时不能让已消失的挂单再次参与判断。
+		if t.PausedReason == "gone" {
+			continue
+		}
 		if t.ExternalID != resourceKey && t.CommodityID != resourceKey && t.AssetID != resourceKey {
 			continue
 		}
@@ -393,35 +397,42 @@ func accountManaged(policies []model.LeasePolicy) bool {
 
 // RefreshLeaseState syncs state and expiring targets without quotes and
 // without writing actions.
-func (s *service) RefreshLeaseState(ctx context.Context, accountID uint) error {
+func (s *service) RefreshLeaseState(ctx context.Context, accountID uint) (*LeasePreview, error) {
 	lock := s.accountLock(accountID)
 	lock.Lock()
 	defer lock.Unlock()
 
 	acc, policies, preview, err := s.loadAccountAndPolicies(accountID)
 	if err != nil || preview != nil {
-		return err
+		return nil, err
 	}
 	reader, err := s.readers(acc)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	snap, err := reader.Snapshot(ctx)
+	snap, err := previewSnapshot(ctx, reader)
 	if err != nil {
-		return fmt.Errorf("lease snapshot: %w", err)
+		return nil, fmt.Errorf("lease snapshot: %w", err)
 	}
 	s.recordTrend(accountID, &snap)
 	prev, err := s.orm.FindLeaseTargetsByAccount(accountID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	planner := &Planner{Now: snap.CollectedAt, ExpiringWindowMs: model.LeaseExpiringWindowMs}
 	result, err := planner.Plan(snap, prev, policies, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return s.orm.SaveLeaseRound(result.Targets, nil)
+	if err := s.orm.SaveLeaseRound(result.Targets, nil); err != nil {
+		return nil, err
+	}
+	return &LeasePreview{
+		AccountID: accountID, CollectedAt: snap.CollectedAt,
+		Policies: policies, Entries: previewEntries(result.Entries, snap.OrderTodos), Targets: result.Targets,
+		Warnings: append(snapshotWarnings(snap), "后台仅同步状态，点击「立即预览」可查询租赁行情。"),
+	}, nil
 }
 
 // RecheckOrders merges the order-only snapshot into existing targets.
@@ -849,4 +860,22 @@ func previewActions(accountID uint, revision int64, entries []PlanEntry) []model
 		}
 	}
 	return actions
+}
+
+// Only full preview rounds request account-wide reminders.
+func previewSnapshot(ctx context.Context, reader platform.LeaseReader) (platform.LeaseSnapshot, error) {
+	if r, ok := reader.(interface {
+		PreviewSnapshot(context.Context) (platform.LeaseSnapshot, error)
+	}); ok {
+		return r.PreviewSnapshot(ctx)
+	}
+	return reader.Snapshot(ctx)
+}
+
+// Attach reminders after planning and execution. They never become lease targets or actions.
+func previewEntries(entries []PlanEntry, todos []platform.OrderTodo) []PlanEntry {
+	for _, todo := range todos {
+		entries = append(entries, PlanEntry{Kind: "todo", ExternalID: todo.OrderNo, ItemName: todo.ItemName, Action: "none", Reason: todo.Message})
+	}
+	return entries
 }

@@ -103,14 +103,14 @@ func (m *mockSvc) PreviewLeasePlan(ctx context.Context, accountID uint) (*LeaseP
 
 func (m *mockSvc) SimulateLeaseOnce(ctx context.Context, accountID uint) (*LeasePreview, error) {
 	m.simulateCh <- struct{}{}
-	return nil, nil
+	return &LeasePreview{AccountID: accountID, CollectedAt: nowMs}, nil
 }
 func (m *mockSvc) RunLeaseOnce(ctx context.Context, accountID uint) (*LeasePreview, error) {
 	m.mu.Lock()
 	m.runOnceCalls++
 	m.mu.Unlock()
 	m.runOnceCh <- struct{}{}
-	return nil, nil
+	return &LeasePreview{AccountID: accountID, CollectedAt: nowMs}, nil
 }
 
 func (m *mockSvc) SetLeasePaused(accountID uint, resourceKey, reason string, paused bool) error {
@@ -125,17 +125,17 @@ func (m *mockSvc) ReconcilePending(ctx context.Context, accountID uint) error {
 	return nil
 }
 
-func (m *mockSvc) RefreshLeaseState(ctx context.Context, accountID uint) error {
+func (m *mockSvc) RefreshLeaseState(ctx context.Context, accountID uint) (*LeasePreview, error) {
 	m.mu.Lock()
 	if m.blockRefresh {
 		m.mu.Unlock()
 		<-m.blockRefreshCh
-		return nil
+		return &LeasePreview{AccountID: accountID, CollectedAt: nowMs}, nil
 	}
 	m.refreshCalls++
 	m.mu.Unlock()
 	m.refreshCh <- struct{}{}
-	return nil
+	return &LeasePreview{AccountID: accountID, CollectedAt: nowMs}, nil
 }
 
 func (m *mockSvc) GetLeaseIncome(accountID uint, fromMs, toMs int64) (*LeaseIncome, error) {
@@ -247,7 +247,7 @@ func (e *schedEnv) addDisabledAccount() {
 func TestScheduler_CatchUpOnStart(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addEnabledAccount(30)
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up refresh")
 	time.Sleep(50 * time.Millisecond)
@@ -259,7 +259,7 @@ func TestScheduler_CatchUpOnStart(t *testing.T) {
 func TestScheduler_FullInterval(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addEnabledAccount(30)
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	e.clock.waitWaiters(t)
@@ -288,7 +288,7 @@ func TestScheduler_ExpiringRecheck(t *testing.T) {
 		t.Fatalf("target: %v", err)
 	}
 
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	e.clock.waitWaiters(t)
@@ -303,7 +303,7 @@ func TestScheduler_ExpiringRecheck(t *testing.T) {
 func TestScheduler_DisabledAccountSkipped(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addDisabledAccount()
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	e.clock.Advance(35 * time.Minute)
 	time.Sleep(100 * time.Millisecond)
@@ -315,7 +315,7 @@ func TestScheduler_DisabledAccountSkipped(t *testing.T) {
 func TestScheduler_Stop(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addEnabledAccount(30)
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	e.sched.Stop()
 	before, _ := e.svc.counts()
@@ -337,7 +337,7 @@ func TestScheduler_FullAndRecheckCoincide(t *testing.T) {
 		AccountID: acc.ID, Kind: "order", ExternalID: "o-1",
 		ExpiresAt: nowMs + 20*3600*1000,
 	})
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	e.clock.waitWaiters(t)
@@ -359,7 +359,7 @@ func TestScheduler_ExpiredWindowSkipsRecheck(t *testing.T) {
 	// 过期订单 + gone 订单：都不应触发
 	_ = e.orm.UpsertLeaseTarget(&model.LeaseTarget{AccountID: acc.ID, Kind: "order", ExternalID: "o-gone", ExpiresAt: nowMs - 1000, PausedReason: "gone"})
 	_ = e.orm.UpsertLeaseTarget(&model.LeaseTarget{AccountID: acc.ID, Kind: "order", ExternalID: "o-past", ExpiresAt: nowMs - 1000})
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	e.clock.waitWaiters(t)
@@ -373,7 +373,7 @@ func TestScheduler_ExpiredWindowSkipsRecheck(t *testing.T) {
 func TestScheduler_CustomCycle(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addEnabledAccount(15)
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	e.clock.waitWaiters(t)
@@ -388,8 +388,8 @@ func TestScheduler_CustomCycle(t *testing.T) {
 func TestScheduler_IdempotentStart(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addEnabledAccount(30)
-	e.sched.Start(context.Background())
-	e.sched.Start(context.Background()) // second start must not double-run
+	e.sched.Start(context.Background(), nil)
+	e.sched.Start(context.Background(), nil) // second start must not double-run
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	time.Sleep(100 * time.Millisecond)
@@ -401,7 +401,7 @@ func TestScheduler_IdempotentStart(t *testing.T) {
 func TestScheduler_ManagedRunsOnce(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addAccountWithMode(30, model.LeaseModeManaged)
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.runOnceCh, "managed catch-up run")
 	e.clock.waitWaiters(t)
@@ -424,7 +424,7 @@ func TestScheduler_PendingReconcileTick(t *testing.T) {
 		ActionID: "u1", RunID: "r0", AccountID: acc.ID,
 		ResourceKey: "c-1", Operation: "reprice", Status: "unknown",
 	})
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.refreshCh, "catch-up")
 	e.clock.waitWaiters(t)
@@ -446,7 +446,7 @@ func TestRecoveryWhileDisabled(t *testing.T) {
 	if err := e.orm.CreateLeaseAction(&model.LeaseAction{ActionID: "sent", AccountID: accs[0].ID, Operation: "list_asset", ResourceKey: "a", Status: "sending"}); err != nil {
 		t.Fatal(err)
 	}
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.reconcileCh, "disabled account recovery")
 	e.clock.waitWaiters(t)
@@ -462,10 +462,30 @@ func TestRecoveryWhileDisabled(t *testing.T) {
 func TestScheduler_Simulation(t *testing.T) {
 	e := newSchedEnv(t, 30*time.Minute)
 	e.addAccountWithMode(30, model.LeaseModeSimulation)
-	e.sched.Start(context.Background())
+	e.sched.Start(context.Background(), nil)
 	defer e.sched.Stop()
 	waitFor(t, e.svc.simulateCh, "startup simulation")
 	e.clock.waitWaiters(t)
 	e.clock.Advance(30 * time.Minute)
 	waitFor(t, e.svc.simulateCh, "scheduled simulation")
+}
+
+func TestSchedulerPublishesFullPreview(t *testing.T) {
+	for _, mode := range []string{model.LeaseModeManaged, model.LeaseModeSimulation, model.LeaseModePreview} {
+		t.Run(mode, func(t *testing.T) {
+			e := newSchedEnv(t, 30*time.Minute)
+			e.addAccountWithMode(30, mode)
+			got := make(chan *LeasePreview, 1)
+			e.sched.Start(context.Background(), func(p *LeasePreview) { got <- p })
+			defer e.sched.Stop()
+			select {
+			case p := <-got:
+				if p.AccountID == 0 || p.CollectedAt != nowMs {
+					t.Fatalf("unexpected preview: %+v", p)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing scheduled preview")
+			}
+		})
+	}
 }

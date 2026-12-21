@@ -1,17 +1,30 @@
 import type { leaseauto } from '../../lib/wails';
 
-export type LeaseGroupKey = 'delivery' | 'normal' | 'sublet' | 'expiring' | 'review';
+export type LeaseGroupKey =
+  | 'todo'
+  | 'delivery'
+  | 'normal'
+  | 'sublet'
+  | 'expiring'
+  | 'review'
+  | 'delisted';
 
 export const GROUP_LABELS: Record<LeaseGroupKey, string> = {
-  delivery: '待发货',
+  todo: '我的待办',
+  delivery: '待老租客发货',
   normal: '普通出租',
   sublet: '可直接转租',
   expiring: '临期 0CD 调价',
   review: '待核对',
+  delisted: '暂停上架',
 };
 
+export function isExcluded(entry: leaseauto.PlanEntry) {
+  return entry.Reason === '已排除';
+}
+
 /**
- * 互斥分组：delivery > review > sublet > expiring > normal。
+ * 互斥分组：todo > delivery > delisted > review > sublet > expiring > normal。
  * - review: manual_review、暂停或冲突待核对
  * - sublet: zero_cd 挂单，或 Eligible 的可开启订单（含未授权）
  * - expiring: 临期 0CD 挂单（来自即将到期的 0CD 列表）
@@ -20,19 +33,28 @@ export const GROUP_LABELS: Record<LeaseGroupKey, string> = {
  */
 export function groupEntries(
   entries: leaseauto.PlanEntry[],
-  showOutOfScope = false,
+  { showOutOfScope = false, hideExcluded = true } = {},
 ): Record<LeaseGroupKey, leaseauto.PlanEntry[]> {
   const groups: Record<LeaseGroupKey, leaseauto.PlanEntry[]> = {
+    todo: [],
     delivery: [],
     normal: [],
     sublet: [],
     expiring: [],
     review: [],
+    delisted: [],
   };
   for (const e of entries) {
+    if (e.Kind === 'todo') {
+      groups.todo.push(e);
+      continue;
+    }
+    if (hideExcluded && isExcluded(e)) continue;
     if (!showOutOfScope && e.OutOfScope) continue;
-    if (e.DeliveryState === 'pending' || e.DeliveryState === 'sublet_pending') {
+    if (e.Kind === 'order' && e.DeliveryState === 'sublet_pending') {
       groups.delivery.push(e);
+    } else if (e.Kind === 'asset' && e.PausedReason === '挂单消失，暂停重新上架') {
+      groups.delisted.push(e);
     } else if (e.DeliveryState === 'check' || e.Action === 'manual_review' || e.PausedReason) {
       groups.review.push(e);
     } else if (e.Kind === 'listing' && e.Expiring) {

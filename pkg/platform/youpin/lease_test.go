@@ -1013,3 +1013,66 @@ func TestLeaseOrderSummaryFromStatisticsDesc(t *testing.T) {
 		t.Fatal("invalid statisticsDataDesc must not parse")
 	}
 }
+
+func TestPreviewSnapshotOrderTodos(t *testing.T) {
+	const path = "/api/youpin/bff/trade/todo/v1/orderTodo/list"
+	f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/user/Account/getUserInfo":
+			_, _ = fmt.Fprint(w, `{"Code":0,"Data":{"UserId":12345}}`)
+		case path:
+			var request map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+			}
+			if r.Method != "POST" || len(request) != 4 || request["userId"] != float64(12345) || request["pageSize"] != float64(20) {
+				t.Errorf("unexpected request %+v", request)
+			}
+			if request["pageIndex"] == float64(1) {
+				items := make([]map[string]any, 20)
+				for i := range items {
+					items[i] = map[string]any{"orderNo": fmt.Sprint(i + 1), "commodityName": "M9", "message": "待您发送报价"}
+				}
+				writeJSON(w, map[string]any{"code": 0, "data": items})
+			} else {
+				_, _ = fmt.Fprint(w, `{"code":0,"data":[{"orderNo":"20"},{"orderNo":90071992547409933,"commodityName":"AK","message":"待确认"}]}`)
+			}
+		default:
+			_, _ = fmt.Fprint(w, `{"code":0,"data":{"ItemsInfos":[],"orderDataList":[],"commodityInfoList":[]}}`)
+		}
+	})
+	c := f.client()
+	snap, err := c.PreviewSnapshot(t.Context())
+	if err != nil || len(snap.OrderTodos) != 21 {
+		t.Fatalf("todos=%d errors=%v err=%v", len(snap.OrderTodos), snap.Errors, err)
+	}
+	if snap.OrderTodos[0].Message != "待您发送报价" || snap.OrderTodos[20].OrderNo != "90071992547409933" || snap.OrderTodos[20].ItemName != "AK" {
+		t.Fatal("unexpected todo mapping")
+	}
+	for i := 0; i < 2; i++ {
+		body := f.bodyFor(path, i)
+		if body["pageIndex"] != float64(i+1) || body["Sessionid"] != c.session.DeviceID() {
+			t.Errorf("incorrect pagination or session on page %d", i+1)
+		}
+	}
+}
+
+func TestOrderTodoEmptyAndInvalid(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{"code":0,"data":[]}`, true},
+		{`{"code":0,"data":null}`, false},
+		{`{"code":0,"data":[{"message":"no order number"}]}`, false},
+		{`{"code":500,"data":[]}`, false},
+	} {
+		f := newLeaseFixture(t, func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, tc.body) })
+		c := f.client()
+		c.userID = 123
+		todos, err := c.fetchOrderTodos(t.Context())
+		if (err == nil) != tc.valid || len(todos) != 0 {
+			t.Fatalf("response %s: %v %+v", tc.body, err, todos)
+		}
+	}
+}

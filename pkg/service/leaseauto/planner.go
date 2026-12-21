@@ -120,11 +120,11 @@ func accountPolicyOf(policies []model.LeasePolicy) *model.LeasePolicy {
 // PlanEntry is the per-object decision for one round.
 type PlanEntry struct {
 	EnableZeroCD      bool
-	DeliveryState     string // pending: explicit order status, check: missing listing without a matched order
+	DeliveryState     string // sublet_pending: waiting for the previous renter
 	ReferenceFen      int64
 	RentFloorFen      int64
 	revision          int64
-	Kind              string // listing|order|asset
+	Kind              string // listing|order|asset|todo
 	ExternalID        string
 	ItemName          string
 	AssetID           string
@@ -635,14 +635,11 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 			default:
 				e.Action, e.Reason = "urge_delivery", "自动催发货"
 			}
-		case o.PendingDelivery:
-			e.DeliveryState = "pending"
+		case o.PendingDelivery || (inInventory && inLeased && !inCand && o.ExpiresAt == 0 && len(listingByAsset[asset]) == 0):
+			// Preserve the execution guard. Only orderTodo/list supplies personal reminders.
 			e.Eligible = boolp(false)
 			eligible = e.Eligible
-			e.Action, e.Reason = "none", "已下单，请前往悠悠发货"
-		case inInventory && inLeased && !inCand && o.ExpiresAt == 0 && len(listingByAsset[asset]) == 0:
-			e.DeliveryState = "check"
-			e.Action, e.Reason = "none", "已有出租订单，饰品仍在库存，请到悠悠核对发货状态"
+			e.Action, e.Reason = "none", "订单暂不可转租"
 		case !enabled:
 			e.Action, e.Reason = "none", "账号未开启"
 		case pauseReason != "":
@@ -731,21 +728,15 @@ func (p *Planner) Plan(snap platform.LeaseSnapshot, prev []model.LeaseTarget, po
 		if removed[it.AssetID] && pauseReason == "" {
 			pauseReason = missingListing
 		}
-		if pauseReason == missingListing {
-			if len(orderByAsset[it.AssetID]) > 0 || len(listingByAsset[it.AssetID]) > 0 {
-				pauseReason = ""
-			} else {
-				e.DeliveryState = "check"
-			}
+		occupied := len(listingByAsset[it.AssetID]) > 0 || len(orderByAsset[it.AssetID]) > 0
+		if pauseReason == missingListing && occupied {
+			pauseReason = ""
 		}
 		e.PausedReason = pauseReason
 		scopeCfg := pricingConfigForChain(cfg, policies, TargetScope{Name: it.ItemName, AccountID: acc.AccountID, AssetID: it.AssetID, TemplateID: it.TemplateID, Category: category})
 		itemCfg, pricingErr := itemPricing(scopeCfg, acc, it.MarkPrice, &e)
-		occupied := len(listingByAsset[it.AssetID]) > 0 || len(orderByAsset[it.AssetID]) > 0
 
-		if e.DeliveryState == "check" {
-			e.Action, e.Reason = "none", "挂单已消失，可能已被下单。请到悠悠核对待发货订单，已暂停重新上架"
-		} else if !enabled {
+		if !enabled {
 			e.Action, e.Reason = "none", "账号未开启"
 		} else if pauseReason != "" {
 			e.Action, e.Reason = "none", pauseReason

@@ -1,4 +1,12 @@
-import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { EventsOn } from '../../wailsjs/runtime/runtime';
+import {
+  type QueryClient,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { DEFAULT_LEASE_ACTIVE_REFRESH_HOURS } from '../lib/constants';
 import { useUIStore } from '../store/uiStore';
 import {
@@ -14,6 +22,7 @@ import {
   ListLeaseAssets,
   SaveLeaseSettings,
   SaveLeasePolicy,
+  type leaseauto,
   type model,
   SetLeasePaused,
 } from '../lib/wails';
@@ -27,11 +36,29 @@ export function useLeaseAssets(accountId: number, open: boolean) {
   });
 }
 
+export function updateLeasePreview(client: QueryClient, preview: leaseauto.LeasePreview) {
+  const key = ['leasePreview', preview.AccountID];
+  const current = client.getQueryData<leaseauto.LeasePreview>(key);
+  if (current && current.CollectedAt > preview.CollectedAt) return;
+  client.setQueryData(key, preview);
+}
+
+export function useLeasePreviewEvents() {
+  const client = useQueryClient();
+  useEffect(
+    () =>
+      EventsOn('lease-preview', (preview: leaseauto.LeasePreview) => {
+        updateLeasePreview(client, preview);
+      }),
+    [client],
+  );
+}
+
 export function useLeasePreviewData(accountId: number | null) {
   return useQuery({
     queryKey: ['leasePreview', accountId],
     queryFn: () => PreviewLeasePlan(accountId!),
-    enabled: false, // 由当前模式的运行结果更新
+    enabled: false, // 由手动运行和后台全量快照更新
     gcTime: Infinity, // 离开页面后保留各账号的最近一次快照，返回时不会自动重跑
   });
 }
@@ -203,7 +230,7 @@ export function useLeaseRun(accountId: number | null) {
       }
     },
     onSuccess: (preview) => {
-      queryClient.setQueryData(['leasePreview', accountId], preview);
+      updateLeasePreview(queryClient, preview);
       void queryClient.invalidateQueries({ queryKey: ['leaseTrend', accountId] });
       void queryClient.invalidateQueries({ queryKey: ['leaseActions', accountId] });
       void queryClient.invalidateQueries({ queryKey: ['leaseActiveAnalysis', accountId] });

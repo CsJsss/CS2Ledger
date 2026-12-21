@@ -306,6 +306,81 @@ type leaseListingItem struct {
 // LeaseReader implementation
 // ---------------------------------------------------------------------------
 
+// PreviewSnapshot adds personal reminders only to full preview rounds.
+// Analytics, execution checks and expiring-order polls do not need them.
+func (c *Client) PreviewSnapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
+	snap, err := c.Snapshot(ctx)
+	if err != nil {
+		return snap, err
+	}
+	todos, err := c.fetchOrderTodos(ctx)
+	if err != nil {
+		if errors.Is(err, errCredential) || ctx.Err() != nil {
+			return snap, err
+		}
+		snap.Errors = append(snap.Errors, "悠悠待办查询失败，无法确认本人待办，请到悠悠核对。")
+		c.Log.Warn("youpin: order todo list unavailable", "err", err)
+		return snap, nil
+	}
+	snap.OrderTodos = todos
+	return snap, nil
+}
+
+func (c *Client) fetchOrderTodos(ctx context.Context) ([]platform.OrderTodo, error) {
+	if c.userID <= 0 {
+		if err := c.Verify(ctx); err != nil {
+			return nil, err
+		}
+	}
+	const size = 20
+	type todoRow struct {
+		OrderNo flexID `json:"orderNo"`
+		Name    string `json:"commodityName"`
+		Message string `json:"message"`
+	}
+	op := sdk.OpListOrderTodos()
+	rows, _, err := fetchPaged(ctx, "order_todo", size, func(ctx context.Context, page int) (leasePage[todoRow], error) {
+		if page > 1 {
+			select {
+			case <-ctx.Done():
+				return leasePage[todoRow]{}, ctx.Err()
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+		query := sdk.NewOrderTodoQuery(c.userID, int32(page), size, c.session.DeviceID())
+		body, err := query.ToMap()
+		if err != nil {
+			return leasePage[todoRow]{}, err
+		}
+		raw, err := c.leaseDo(ctx, op, body)
+		if err != nil {
+			return leasePage[todoRow]{}, err
+		}
+		items, err := parseYoupin[[]todoRow](raw)
+		if err != nil {
+			return leasePage[todoRow]{}, err
+		}
+		if items == nil {
+			return leasePage[todoRow]{}, errors.New("order_todo: missing data array")
+		}
+		return leasePage[todoRow]{rows: items}, nil
+	}, func(row todoRow) string { return strings.TrimSpace(row.OrderNo.String()) })
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	todos := make([]platform.OrderTodo, 0, len(rows))
+	for _, r := range rows {
+		no := strings.TrimSpace(r.OrderNo.String())
+		if seen[no] {
+			continue
+		}
+		seen[no] = true
+		todos = append(todos, platform.OrderTodo{OrderNo: no, ItemName: r.Name, Message: r.Message})
+	}
+	return todos, nil
+}
+
 // Snapshot reads all lease lists with per-source completeness flags.
 func (c *Client) Snapshot(ctx context.Context) (platform.LeaseSnapshot, error) {
 	c.registerDevice(ctx)
