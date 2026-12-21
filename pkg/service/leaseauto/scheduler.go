@@ -36,10 +36,11 @@ type Scheduler struct {
 	expiringInterval time.Duration
 	jitter           time.Duration
 
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-	started atomic.Bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	started   atomic.Bool
+	onPreview func(*LeasePreview)
 }
 
 // NewScheduler builds a scheduler with explicit timing parameters.
@@ -58,10 +59,11 @@ func NewDefaultScheduler(log *logfx.Logger, o orm.ORMInterface, svc LeaseInterfa
 }
 
 // Start begins the background loop. It is idempotent.
-func (s *Scheduler) Start(ctx context.Context) {
+func (s *Scheduler) Start(ctx context.Context, onPreview func(*LeasePreview)) {
 	if !s.started.CompareAndSwap(false, true) {
 		return
 	}
+	s.onPreview = onPreview
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.wg.Add(1)
 	go s.loop()
@@ -249,13 +251,17 @@ func (s *Scheduler) runRefresh(accountID uint) {
 			managed = p.Mode == model.LeaseModeManaged
 		}
 	}
+	var preview *LeasePreview
 	var runErr error
 	if simulation {
-		_, runErr = s.svc.SimulateLeaseOnce(s.ctx, accountID)
+		preview, runErr = s.svc.SimulateLeaseOnce(s.ctx, accountID)
 	} else if managed {
-		_, runErr = s.svc.RunLeaseOnce(s.ctx, accountID)
+		preview, runErr = s.svc.RunLeaseOnce(s.ctx, accountID)
 	} else {
-		runErr = s.svc.RefreshLeaseState(s.ctx, accountID)
+		preview, runErr = s.svc.RefreshLeaseState(s.ctx, accountID)
+	}
+	if runErr == nil && preview != nil && s.onPreview != nil {
+		s.onPreview(preview)
 	}
 	if runErr != nil && s.log != nil {
 		s.log.Warn("lease scheduler: run failed", "account_id", accountID, "err", runErr)

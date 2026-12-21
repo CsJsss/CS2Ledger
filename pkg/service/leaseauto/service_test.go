@@ -451,7 +451,7 @@ func TestRefreshLeaseState_NoQuotesNoActions(t *testing.T) {
 	for i := range policies {
 		_ = o.CreateLeasePolicy(&policies[i])
 	}
-	if err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
+	if _, err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 	if reader.quoteCalls != 0 {
@@ -895,7 +895,7 @@ func TestRefreshLeaseStateRecordsTrend(t *testing.T) {
 	if err := o.CreateLeasePolicy(&policies[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
+	if _, err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
 		t.Fatalf("RefreshLeaseState: %v", err)
 	}
 	rows, err := svc.ListLeaseTrend(acc.ID)
@@ -915,7 +915,7 @@ func TestRefreshLeaseStateRecordsTrendWithMarketValueFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedLeaseMarket(t, db, "AK-47 | Redline", 1000)
-	if err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
+	if _, err := svc.RefreshLeaseState(context.Background(), acc.ID); err != nil {
 		t.Fatalf("RefreshLeaseState: %v", err)
 	}
 	rows, err := svc.ListLeaseTrend(acc.ID)
@@ -1483,5 +1483,59 @@ func TestRentRatioOverridePersistence(t *testing.T) {
 	}
 	if len(read().RentRatioOverrides) != 0 {
 		t.Fatal("override not cleared")
+	}
+}
+
+func TestManualDelistingKeepsOldListingGone(t *testing.T) {
+	svc, o := mkService(t, nil)
+	acc := mkAccount(o, platform.PlatformYoupin)
+	snap := completeSnap()
+	snap.Inventory = []platform.LeaseInventoryItem{invItem("a", "tpl", "爪子刀（★） | 自动化", true)}
+	policies := []model.LeasePolicy{*accountPolicy(nil), *itemPolicy("a")}
+	policies[0].AccountID = acc.ID
+	first, err := newPlanner().Plan(snap, []model.LeaseTarget{{Kind: "listing", ExternalID: "c", AssetID: "a", AccountID: acc.ID}}, policies, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = o.SaveLeaseRound(first.Targets, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, paused := range []bool{true, false} {
+		if err = svc.SetLeasePaused(acc.ID, "a", "已主动下架", paused); err != nil {
+			t.Fatal(err)
+		}
+		prev, err := o.FindLeaseTargetsByAccount(acc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := newPlanner().Plan(snap, prev, policies, nil)
+		if err != nil || len(result.Entries) != 1 {
+			t.Fatalf("plan: %+v %v", result, err)
+		}
+		e := result.Entries[0]
+		if e.DeliveryState == "check" || (paused && (e.Action != "none" || e.PausedReason != "已主动下架")) || (!paused && e.PausedReason != "") {
+			t.Fatalf("paused=%v entry=%+v", paused, e)
+		}
+	}
+}
+
+func TestPreviewPersonalTodosAreDisplayOnly(t *testing.T) {
+	snap := baseSnap()
+	snap.OrderTodos = []platform.OrderTodo{{OrderNo: "t-1", ItemName: "M9", Message: "待您发送报价"}}
+	svc, o := mkService(t, &mockReader{snap: snap})
+	acc := mkAccount(o, platform.PlatformYoupin)
+	if err := o.CreateLeasePolicy(&svcPolicies(acc)[0]); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := svc.PreviewLeasePlan(t.Context(), acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Actions) != 0 || len(preview.Targets) != 0 || len(preview.Entries) != 1 {
+		t.Fatalf("unexpected preview %+v", preview)
+	}
+	e := preview.Entries[0]
+	if e.Kind != "todo" || e.ExternalID != "t-1" || e.Action != "none" || e.Reason != "待您发送报价" {
+		t.Fatalf("unexpected reminder %+v", e)
 	}
 }

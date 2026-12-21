@@ -46,6 +46,7 @@ import {
   useLeaseRun,
   useSetLeasePaused,
   useSaveRentRatio,
+  useSaveLeasePolicy,
   useUrgeLeaseDelivery,
 } from '../hooks/useLease';
 import { useUIStore } from '../store/uiStore';
@@ -57,6 +58,7 @@ import {
   actionLabel,
   actionStatusLabel,
   groupEntries,
+  isExcluded,
   operationLabel,
 } from './rental/groups';
 
@@ -119,8 +121,19 @@ function RentRatioInput({
   );
 }
 
+const todoColumns: ColumnDef<leaseauto.PlanEntry>[] = [
+  { header: '饰品', accessorFn: (e) => e.ItemName || '—' },
+  { header: '悠悠待办消息', accessorFn: (e) => e.Reason || '请到悠悠查看订单' },
+  {
+    header: '订单号',
+    accessorFn: (e) => e.ExternalID,
+    cell: ({ getValue }) => <span style={{ userSelect: 'all' }}>{String(getValue())}</span>,
+  },
+];
+
 function entryColumns(
   onPause: (e: leaseauto.PlanEntry) => void,
+  onInclude: (e: leaseauto.PlanEntry) => void,
   onUrge: (e: leaseauto.PlanEntry) => void,
   urgePending: boolean,
   urgedOrders: Set<string>,
@@ -145,7 +158,6 @@ function entryColumns(
         if (e.Kind === 'listing' && e.Expiring) {
           return e.Channel === 'zero_cd' ? '临期 0CD 挂单' : '临期普通挂单';
         }
-        if (e.DeliveryState === 'pending') return '待发货';
         if (e.DeliveryState === 'check') return '待核对';
         if (e.Kind === 'listing') return e.Channel === 'zero_cd' ? '转租挂单' : '普通挂单';
         return e.Kind === 'order' ? '订单' : '空闲库存';
@@ -261,7 +273,20 @@ function entryColumns(
             </Button>
           );
         }
-        if (e.DeliveryState === 'pending') return null;
+        if (!e.PausedReason && isExcluded(e)) return '已排除';
+        if (!e.PausedReason && (e.Reason === '未托管' || e.OutOfScope)) {
+          if (!e.AssetID || e.AssetID === '0') return '缺少资产 ID';
+          return (
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={!policy?.enabled || ratioDisabled}
+              onClick={() => onInclude(e)}
+            >
+              托管
+            </Button>
+          );
+        }
         return (
           <IconButton
             size="small"
@@ -332,6 +357,9 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
   );
   const { mutate: runLease, pendingMode, error: runError } = useLeaseRun(selectedAccountId);
   const pauseMutation = useSetLeasePaused(selectedAccountId);
+  const includeMutation = useSaveLeasePolicy(selectedAccountId);
+  const resetInclude = includeMutation.reset;
+  const [includeTarget, setIncludeTarget] = useState<leaseauto.PlanEntry | null>(null);
   const urgeMutation = useUrgeLeaseDelivery(selectedAccountId);
   const [urgeTarget, setUrgeTarget] = useState<leaseauto.PlanEntry | null>(null);
   const [urgedOrders, setUrgedOrders] = useState<Set<string>>(new Set());
@@ -375,9 +403,11 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
       .reverse();
   }, [income, billSearch, billType, accountMap]);
   const [showOutOfScope, setShowOutOfScope] = useState(false);
+  const [hideExcluded, setHideExcluded] = useState(true);
+  const excludedCount = preview?.Entries?.filter(isExcluded).length ?? 0;
   const groups = useMemo(
-    () => groupEntries(preview?.Entries ?? [], showOutOfScope),
-    [preview, showOutOfScope],
+    () => groupEntries(preview?.Entries ?? [], { showOutOfScope, hideExcluded }),
+    [preview, showOutOfScope, hideExcluded],
   );
   const outOfScope = preview?.Entries?.filter((e) => e.OutOfScope).length ?? 0;
   const handleUrge = useCallback((e: leaseauto.PlanEntry) => {
@@ -409,11 +439,15 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
   };
   const policy = policies.find((p) => p.scopeType === 'account' && p.scopeId === '');
   const { mutate: saveRatio, isPending: savingRatio, error: ratioError } = useSaveRentRatio();
-  const ratioDisabled = savingRatio || !!pendingMode;
+  const ratioDisabled = savingRatio || !!pendingMode || includeMutation.isPending;
   const columns = useMemo(
     () =>
       entryColumns(
         (e) => setPauseTarget(e),
+        (e) => {
+          resetInclude();
+          setIncludeTarget(e);
+        },
         handleUrge,
         urgeMutation.isPending,
         urgedOrders,
@@ -426,6 +460,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
       ),
     [
       previewPolicy,
+      resetInclude,
       handleUrge,
       urgeMutation.isPending,
       urgedOrders,
@@ -441,6 +476,27 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
   const canRun = !!selectedAccountId && policiesReady && !!policy?.enabled && !pendingMode;
   const canConfirm =
     canRun && mode === 'managed' && managedConfirmation?.revision === policy?.revision;
+
+  function includeAsset() {
+    if (!includeTarget?.AssetID || !policy || !canRun) return;
+    const ids = (type: string) =>
+      policies.filter((p) => p.scopeType === type).map((p) => p.scopeId);
+    includeMutation.mutate(
+      {
+        policy,
+        categories: ids('category'),
+        items: [...new Set([...ids('item'), includeTarget.AssetID])],
+        excludes: ids('exclude'),
+        templates: policies.filter((p) => p.scopeType === 'template'),
+      },
+      {
+        onSuccess: () => {
+          setIncludeTarget(null);
+          startRun('preview');
+        },
+      },
+    );
+  }
 
   const simulated =
     preview?.Actions?.filter((a) => a.status === 'simulated' && a.operation !== 'simulation_round')
@@ -480,6 +536,16 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
         >
           策略配置
         </Button>
+        {selectedAccountId > 0 && mode !== 'preview' && (
+          <Button
+            variant="outlined"
+            disabled={!canRun}
+            onClick={() => startRun('preview')}
+            title="重新读取平台数据，不提交上架、调价、转租或催发货操作"
+          >
+            {pendingMode === 'preview' ? '刷新中…' : '刷新预览'}
+          </Button>
+        )}
         <Button
           variant="contained"
           disabled={!canRun}
@@ -491,7 +557,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
             startRun(mode);
           }}
         >
-          {pendingMode ? RUN_MODES[pendingMode].pending : run.label}
+          {pendingMode === mode ? run.pending : run.label}
         </Button>
       </Box>
 
@@ -544,10 +610,14 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
         <>
           {!preview && !pendingMode && policiesReady && (
             <EmptyState
-              title={policy?.enabled ? `点击右上角「${run.label}」查看结果` : '配置策略并预览'}
+              title={
+                policy?.enabled
+                  ? `点击右上角「${mode === 'preview' ? run.label : '刷新预览'}」查看结果`
+                  : '配置策略并预览'
+              }
               description={
                 policy?.enabled
-                  ? run.description
+                  ? RUN_MODES.preview.description
                   : '请在「策略配置」中启用租赁策略，并选择运行模式和出租范围。'
               }
             />
@@ -595,10 +665,28 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                   }
                   label={`显示未纳入范围的饰品（${outOfScope} 件）`}
                 />
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={hideExcluded}
+                      onChange={(_, checked) => setHideExcluded(checked)}
+                    />
+                  }
+                  label={`隐藏已排除的饰品（${excludedCount} 件）`}
+                />
               </Box>
-              {(['delivery', 'normal', 'sublet', 'expiring', 'review'] as const).map((g) =>
-                g === 'delivery' && !groups.delivery.length ? null : (
-                  <Accordion key={g} defaultExpanded disableGutters sx={{ mb: 1 }}>
+              {(
+                ['todo', 'delivery', 'normal', 'sublet', 'expiring', 'review', 'delisted'] as const
+              ).map((g) =>
+                (g === 'todo' || g === 'delivery' || g === 'delisted') &&
+                !groups[g].length ? null : (
+                  <Accordion
+                    key={g}
+                    defaultExpanded={g !== 'delisted'}
+                    disableGutters
+                    sx={{ mb: 1 }}
+                  >
                     <AccordionSummary
                       id={`lease-${g}-header`}
                       aria-controls={`lease-${g}-content`}
@@ -622,7 +710,7 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
                         </Typography>
                       ) : (
                         <SortableTable
-                          columns={columns}
+                          columns={g === 'todo' ? todoColumns : columns}
                           data={groups[g]}
                           getRowId={(e) => `${e.Kind}:${e.ExternalID}`}
                         />
@@ -904,6 +992,32 @@ function AccountRental({ selectedAccountId }: { selectedAccountId: number }) {
           </Button>
           <Button variant="contained" disabled={urgeMutation.isPending} onClick={confirmUrge}>
             {urgeMutation.isPending ? '提交中…' : '确认催发货'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={!!includeTarget}
+        onClose={() => !includeMutation.isPending && setIncludeTarget(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>纳入单件托管</DialogTitle>
+        <DialogContent>
+          <Typography>{includeTarget?.ItemName}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            资产 ID：{includeTarget?.AssetID}
+          </Typography>
+          <Typography sx={{ mt: 1 }}>
+            将这件饰品加入当前账号的单件范围。保存后只刷新预览，后续按账号的运行模式和已有授权处理。
+          </Typography>
+          {includeMutation.isError && <ErrorBanner message={String(includeMutation.error)} />}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={includeMutation.isPending} onClick={() => setIncludeTarget(null)}>
+            取消
+          </Button>
+          <Button variant="contained" disabled={!canRun || ratioDisabled} onClick={includeAsset}>
+            确认托管
           </Button>
         </DialogActions>
       </Dialog>

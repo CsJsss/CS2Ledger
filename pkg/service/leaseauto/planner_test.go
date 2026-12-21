@@ -1155,21 +1155,21 @@ func TestMissingListingThenPendingDelivery(t *testing.T) {
 	policies := []model.LeasePolicy{*accountPolicy(nil), *itemPolicy("a")}
 	prev := []model.LeaseTarget{{Kind: "listing", ExternalID: "c", AssetID: "a"}}
 	first, err := newPlanner().Plan(snap, prev, policies, nil)
-	if err != nil || len(first.Entries) != 1 || first.Entries[0].DeliveryState != "check" || first.Entries[0].Action != "none" {
-		t.Fatalf("check: %+v %v", first, err)
+	if err != nil || len(first.Entries) != 1 || first.Entries[0].DeliveryState != "" || first.Entries[0].PausedReason != "挂单消失，暂停重新上架" || first.Entries[0].Action != "none" {
+		t.Fatalf("inventory only: %+v %v", first, err)
 	}
 	o := order("a", "tpl-2", "爪子刀（★） | 自动化", 0, nil)
 	o.PendingDelivery = true
 	snap.LeasedOut = []platform.LeaseOrder{o}
 	snap.SubletCandidates = []platform.SubletCandidate{candidate("a")}
 	second, err := newPlanner().Plan(snap, first.Targets, policies, nil)
-	if err != nil || len(second.Entries) != 1 || second.Entries[0].DeliveryState != "pending" || second.Entries[0].Action != "none" || targetBy(t, second, "asset", "a").PausedReason != "" {
+	if err != nil || len(second.Entries) != 1 || second.Entries[0].DeliveryState != "" || second.Entries[0].Action != "none" || targetBy(t, second, "asset", "a").PausedReason != "" {
 		t.Fatalf("pending: %+v %v", second, err)
 	}
 	snap.SubletCandidates = nil
 	snap.LeasedOut[0].PendingDelivery = false
 	uncertain, err := newPlanner().Plan(snap, first.Targets, policies, nil)
-	if err != nil || len(uncertain.Entries) != 1 || uncertain.Entries[0].DeliveryState != "check" {
+	if err != nil || len(uncertain.Entries) != 1 || uncertain.Entries[0].DeliveryState != "" {
 		t.Fatalf("uncertain: %+v %v", uncertain, err)
 	}
 }

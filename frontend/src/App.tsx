@@ -1,3 +1,4 @@
+import { useLeasePreviewEvents } from './hooks/useLease';
 import { useAutoSyncEvents } from './hooks/useSyncAccount';
 import { Routes, Route, Navigate } from 'react-router';
 import AppLayout from './components/AppLayout';
@@ -14,6 +15,7 @@ import RentalPage from './pages/RentalPage';
 
 export default function App() {
   useAutoSyncEvents();
+  useLeasePreviewEvents();
   return (
     <Routes>
       <Route element={<AppLayout />}>

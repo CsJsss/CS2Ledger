@@ -31,14 +31,13 @@ function entry(partial: Partial<leaseauto.PlanEntry>): leaseauto.PlanEntry {
 }
 
 describe('groupEntries', () => {
-  it('shows pending deliveries before sublet eligibility and keeps uncertain rows in review', () => {
-    const pending = entry({ Kind: 'order', Eligible: true, DeliveryState: 'pending' });
-    const check = entry({ Kind: 'asset', DeliveryState: 'check' });
-    const groups = groupEntries([pending, check]);
-    expect(groups.delivery).toEqual([pending]);
-    expect(groups.review).toEqual([check]);
-    expect(groups.sublet).toEqual([]);
-    expect(groups.normal).toEqual([]);
+  it('uses personal reminders independently of lease order status', () => {
+    const todo = entry({ Kind: 'todo', Reason: '待您发送报价' });
+    const pending = entry({ Kind: 'order', DeliveryState: 'pending', Eligible: false });
+    const groups = groupEntries([pending, todo]);
+    expect(groups.todo).toEqual([todo]);
+    expect(groups.delivery).toEqual([]);
+    expect(groups.review).toEqual([]);
   });
 
   it('puts sublet pending delivery orders into the delivery group', () => {
@@ -52,13 +51,15 @@ describe('groupEntries', () => {
     expect(groups.review).toEqual([]);
   });
 
-  it('hides only out-of-scope rows by default and restores them on demand', () => {
+  it('hides excluded and out-of-scope rows by default and toggles them independently', () => {
     const outside = entry({ Kind: 'asset', Reason: '未纳入范围', OutOfScope: true });
     const excluded = entry({ Kind: 'asset', Reason: '已排除' });
     const normal = entry({ Kind: 'asset', Action: 'list_asset' });
     const rows = [outside, excluded, normal];
-    expect(groupEntries(rows).normal).toEqual([excluded, normal]);
-    expect(groupEntries(rows, true).normal).toEqual(rows);
+    expect(groupEntries(rows).normal).toEqual([normal]);
+    expect(groupEntries(rows, { showOutOfScope: true }).normal).toEqual([outside, normal]);
+    expect(groupEntries(rows, { hideExcluded: false }).normal).toEqual([excluded, normal]);
+    expect(groupEntries(rows, { showOutOfScope: true, hideExcluded: false }).normal).toEqual(rows);
   });
 
   it('puts manual_review entries into review group', () => {

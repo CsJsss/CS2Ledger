@@ -144,9 +144,17 @@ type DepositRange struct {
 	OriginFen int64 // 区间起点（非零步长时的合法起点）
 }
 
+// OrderTodo is a personal platform reminder, independent of lease automation.
+type OrderTodo struct {
+	OrderNo  string
+	ItemName string
+	Message  string
+}
+
 // LeaseSnapshot records all read-side lists with per-source completeness and
 // collection time.
 type LeaseSnapshot struct {
+	OrderTodos       []OrderTodo
 	CollectedAt      int64 // unix ms
 	Inventory        []LeaseInventoryItem
 	LeasedOut        []LeaseOrder

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { leaseauto, model } from '../../wailsjs/go/models';
-import { useLeaseRun, useSaveRentRatio } from '../hooks/useLease';
+import { updateLeasePreview, useLeaseRun, useSaveRentRatio } from '../hooks/useLease';
 import * as wails from '../lib/wails';
 import RentalPage from '../pages/RentalPage';
 
@@ -92,7 +92,7 @@ it.each([
 ])('renders one primary action for %s', (mode, label) => {
   const page = renderRental(7, mode);
   expect(page.match(/>(立即预览|立即模拟|立即执行托管)</g)).toEqual([`>${label}<`]);
-  expect(page).toContain(`点击右上角「${label}」`);
+  expect(page).toContain(`点击右上角「${mode === 'preview' ? label : '刷新预览'}」`);
 });
 
 it('offers to urge delivery for sublet orders waiting on the previous renter', () => {
@@ -205,4 +205,43 @@ it('saves and clears one asset ratio without changing other rules or running aut
     save.mockRestore();
     run.mockRestore();
   }
+});
+
+it('drops disappeared orders on a newer empty snapshot and ignores late results', () => {
+  const client = new QueryClient();
+  const previous = leaseauto.LeasePreview.createFrom({
+    AccountID: 7,
+    CollectedAt: 100,
+    Entries: [
+      { Kind: 'order', ExternalID: 'old', DeliveryState: 'sublet_pending', ItemName: 'M9' },
+    ],
+  });
+  expect(renderRental(7, 'managed', previous, client)).toContain('待老租客发货');
+  updateLeasePreview(client, leaseauto.LeasePreview.createFrom({ AccountID: 8, CollectedAt: 300 }));
+  expect(renderRental(7, 'managed', undefined, client)).toContain('待老租客发货');
+  updateLeasePreview(
+    client,
+    leaseauto.LeasePreview.createFrom({ AccountID: 7, CollectedAt: 200, Entries: [] }),
+  );
+  updateLeasePreview(client, previous);
+  expect(renderRental(7, 'managed', undefined, client)).not.toContain('待老租客发货');
+  client.clear();
+});
+
+it('shows personal reminders as read-only platform messages', () => {
+  const page = renderRental(7, 'managed', {
+    Entries: [
+      {
+        Kind: 'todo',
+        ExternalID: '90071992547409933',
+        ItemName: 'M9',
+        Reason: '有买家下单，待您发送报价',
+      },
+    ],
+  });
+  expect(page).toContain('我的待办');
+  expect(page).toContain('90071992547409933');
+  expect(page).toContain('有买家下单，待您发送报价');
+  expect(page).not.toContain('待老租客发货');
+  expect(page).not.toContain('>催发货<');
 });

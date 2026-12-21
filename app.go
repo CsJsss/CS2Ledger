@@ -53,7 +53,9 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.log.Info("Wails started")
 	a.svc.Market().StartAutoRefresh(ctx)
-	a.leaseSched.Start(ctx)
+	a.leaseSched.Start(ctx, func(preview *leaseauto.LeasePreview) {
+		runtime.EventsEmit(ctx, "lease-preview", preview)
+	})
 	a.syncSched.Start(ctx, func(id uint) {
 		runtime.EventsEmit(ctx, "account-auto-sync", id)
 	})
